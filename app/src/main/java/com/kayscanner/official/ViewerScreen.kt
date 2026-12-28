@@ -16,26 +16,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import java.io.File
+import android.content.ClipData
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private fun render(file: File, index: Int): Pair<Bitmap, Int> =
-    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-        PdfRenderer(descriptor).use { renderer ->
-            val count = renderer.pageCount
-            renderer.openPage(index).use { page ->
-                val width = 1200
-                val bitmap = Bitmap.createBitmap(width, width * page.height / page.width, Bitmap.Config.ARGB_8888)
-                bitmap.eraseColor(Color.WHITE)
-                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                bitmap to count
-            }
-        }
-    }
 
 @Composable
 fun ViewerScreen(file: File, online: Boolean, onBack: () -> Unit) {
@@ -47,21 +38,58 @@ fun ViewerScreen(file: File, online: Boolean, onBack: () -> Unit) {
         value = withContext(Dispatchers.IO) { runCatching { render(file, index) }.getOrNull() }
     }
     fun toast(id: Int) = Toast.makeText(context, id, Toast.LENGTH_SHORT).show()
-    fun sign() {
+    var ask by remember { mutableStateOf<String?>(null) }
+    var input by remember { mutableStateOf("") }
+    val saved = tr("Selesai. Salinan ada di Beranda.", "Done. The copy is on Home.")
+    val failed = tr("Gagal", "Failed")
+    val noSign = tr("Buat tanda tangan dulu", "Create a signature first")
+    fun message(value: String) = Toast.makeText(context, value, Toast.LENGTH_SHORT).show()
+    fun work(success: String = saved, block: () -> Unit) {
         busy = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    SignatureStore.load(context)?.let { signPdf(context, file, index, it) }
-                }
-            }
-            toast(
-                if (result.isFailure) R.string.failed
-                else if (result.getOrNull() == null) R.string.no_signature
-                else R.string.signed
-            )
+            val result = withContext(Dispatchers.IO) { runCatching(block) }
+            message(if (result.isSuccess) success else failed)
             busy = false
         }
+    }
+    val savedFile = tr("Tersimpan", "Saved")
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) work(savedFile) {
+            context.contentResolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+        }
+    }
+    fun share() {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        val send = Intent(Intent.ACTION_SEND).setType("application/pdf")
+            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri(null, uri)
+        context.startActivity(Intent.createChooser(send, null))
+    }
+    ask?.let { kind ->
+        AlertDialog(
+            onDismissRequest = { ask = null },
+            title = {
+                Text(when (kind) {
+                    "wm" -> tr("Teks watermark", "Watermark text")
+                    "lock" -> tr("Kata sandi baru", "New password")
+                    "name" -> tr("Nama baru", "New name")
+                    else -> tr("Pindahkan ke Sampah?", "Move to Trash?")
+                })
+            },
+            text = { if (kind != "delete") OutlinedTextField(input, { input = it }, singleLine = true) },
+            confirmButton = {
+                TextButton(enabled = kind == "delete" || input.isNotBlank(), onClick = {
+                    val value = input.trim()
+                    ask = null
+                    when (kind) {
+                        "wm" -> work { watermark(context, file, value) }
+                        "lock" -> work { protect(context, file, value) }
+                        "name" -> if (file.renameTo(newFile(context, value))) onBack() else message(failed)
+                        else -> if (trash(context, file)) onBack() else message(failed)
+                    }
+                }) { Text("OK") }
+            }
+        )
     }
     var text by remember(file, index) { mutableStateOf<String?>(null) }
     fun read(bitmap: Bitmap) {
@@ -83,6 +111,7 @@ fun ViewerScreen(file: File, online: Boolean, onBack: () -> Unit) {
             TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 shown?.let { Image(it.first.asImageBitmap(), file.name, Modifier.fillMaxSize()) }
+                    ?: Text(tr("Memuat... File bersandi tidak bisa ditampilkan.", "Loading... Locked files cannot be shown."))
             }
             val count = shown?.second ?: 0
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -90,14 +119,27 @@ fun ViewerScreen(file: File, online: Boolean, onBack: () -> Unit) {
                 Text("${index + 1} / $count")
                 TextButton(onClick = { index++ }, enabled = index < count - 1) { Text(stringResource(R.string.next)) }
             }
-            OutlinedButton(
-                onClick = { shown?.let { read(it.first) } },
-                enabled = online && !busy && shown != null,
-                modifier = Modifier.fillMaxWidth()
-            ) { Text(stringResource(R.string.read_text)) }
-            Button(onClick = ::sign, enabled = online && !busy && count > 0, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.sign_page))
-            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            val any = online && !busy
+            val page = any && count > 0
+            fun open(kind: String) { input = ""; ask = kind }
+            ToolGrid(listOf(
+                Tool(tr("Baca teks", "Read text"), page) { shown?.let { read(it.first) } },
+                Tool(tr("Tanda tangani", "Sign"), page) {
+                    val signature = runCatching { SignatureStore.load(context) }.getOrNull()
+                    if (signature == null) message(noSign) else work { signPdf(context, file, index, signature) }
+                },
+                Tool("Watermark", page) { open("wm") },
+                Tool(tr("Putar halaman", "Rotate page"), page) { work { rotate(context, file, index) } },
+                Tool(tr("Ambil halaman", "Extract page"), page) { work { extractPage(context, file, index) } },
+                Tool(tr("Hapus halaman", "Delete page"), page && count > 1) { work { removePage(context, file, index) } },
+                Tool(tr("Kompres", "Compress"), page) { work { compress(context, file) } },
+                Tool(tr("Kunci sandi", "Lock"), page) { open("lock") },
+                Tool(tr("Bagikan", "Share"), any) { share() },
+                Tool(tr("Simpan ke HP", "Save to phone"), any) { export.launch(file.name) },
+                Tool(tr("Ubah nama", "Rename"), any) { open("name") },
+                Tool(tr("Hapus file", "Delete file"), any) { open("delete") }
+            ), Modifier.height(208.dp))
         }
     }
 }

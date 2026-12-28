@@ -5,37 +5,90 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import java.io.File
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+fun tr(id: String, en: String): String =
+    if (LocalConfiguration.current.locales[0].language in listOf("in", "id")) id else en
+
+class Tool(val label: String, val enabled: Boolean, val run: () -> Unit)
+
+@Composable
+fun ToolGrid(tools: List<Tool>, modifier: Modifier = Modifier) {
+    LazyVerticalGrid(
+        GridCells.Fixed(3), modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(tools) {
+            FilledTonalButton(
+                onClick = it.run, enabled = it.enabled, shape = MaterialTheme.shapes.medium,
+                contentPadding = PaddingValues(4.dp), modifier = Modifier.height(64.dp)
+            ) { Text(it.label, style = MaterialTheme.typography.labelMedium) }
+        }
+    }
+}
 
 @Composable
 fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onSign: () -> Unit) {
     val context = LocalContext.current
-    fun saved() = context.filesDir.listFiles { f -> f.extension == "pdf" }
-        ?.sortedByDescending { it.lastModified() }.orEmpty()
-    var docs by remember { mutableStateOf(saved()) }
-    val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        val pdf = GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pdf
-        if (result.resultCode == Activity.RESULT_OK && pdf != null) {
-            context.contentResolver.openInputStream(pdf.uri)?.use { input ->
-                File(context.filesDir, "Scan_${System.currentTimeMillis()}.pdf")
-                    .outputStream().use { input.copyTo(it) }
-            }
-            docs = saved()
+    val scope = rememberCoroutineScope()
+    var docs by remember { mutableStateOf(documents(context)) }
+    var busy by remember { mutableStateOf(false) }
+    var merging by remember { mutableStateOf(false) }
+    val done = tr("Selesai", "Done")
+    val failed = tr("Gagal", "Failed")
+    fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    fun work(block: () -> Unit) {
+        busy = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching(block) }
+            toast(if (result.isSuccess) done else failed)
+            docs = documents(context)
+            busy = false
         }
+    }
+    val scanner = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        val pdf = GmsDocumentScanningResult.fromActivityResultIntent(it.data)?.pdf
+        if (it.resultCode == Activity.RESULT_OK && pdf != null) work { importPdf(context, pdf.uri) }
+    }
+    val pickPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) work { uris.forEach { importPdf(context, it) } }
+    }
+    val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) work { imagesToPdf(context, uris) }
     }
     fun scan() {
         val options = GmsDocumentScannerOptions.Builder()
@@ -43,29 +96,176 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
             .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
             .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
             .build()
-        GmsDocumentScanning.getClient(options)
-            .getStartScanIntent(context as Activity)
-            .addOnSuccessListener { launcher.launch(IntentSenderRequest.Builder(it).build()) }
-            .addOnFailureListener {
-                Toast.makeText(context, R.string.scan_failed, Toast.LENGTH_LONG).show()
-            }
+        GmsDocumentScanning.getClient(options).getStartScanIntent(context as Activity)
+            .addOnSuccessListener { scanner.launch(IntentSenderRequest.Builder(it).build()) }
+            .addOnFailureListener { toast(failed) }
     }
-    Scaffold { padding ->
-        Column(Modifier.padding(padding).padding(20.dp), Arrangement.spacedBy(12.dp)) {
-            Text("KayScanner", style = MaterialTheme.typography.headlineMedium)
-            TextButton(onClick = onAbout) { Text(stringResource(R.string.about)) }
-            if (!online) Text(stringResource(R.string.read_only))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = ::scan, enabled = online) { Text(stringResource(R.string.scan)) }
-                OutlinedButton(onClick = onSign, enabled = online) { Text(stringResource(R.string.sign)) }
-            }
-            Text(stringResource(R.string.recent), style = MaterialTheme.typography.titleMedium)
-            if (docs.isEmpty()) Text(stringResource(R.string.empty))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(docs) { file ->
-                    Card(onClick = { onOpen(file) }, modifier = Modifier.fillMaxWidth()) { Text(file.name, Modifier.padding(16.dp)) }
+    if (merging) {
+        var picked by remember { mutableStateOf(listOf<File>()) }
+        AlertDialog(
+            onDismissRequest = { merging = false },
+            title = { Text(tr("Pilih sesuai urutan", "Pick in order")) },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    docs.filter { it.extension == "pdf" }.forEach { file ->
+                        val number = picked.indexOf(file) + 1
+                        Text(
+                            (if (number > 0) "[$number] " else "[  ] ") + file.name,
+                            Modifier.fillMaxWidth().clickable {
+                                picked = if (number > 0) picked - file else picked + file
+                            }.padding(vertical = 12.dp)
+                        )
+                    }
                 }
+            },
+            confirmButton = {
+                TextButton(enabled = picked.size > 1, onClick = {
+                    val files = picked
+                    merging = false
+                    work { merge(context, files) }
+                }) { Text(tr("Gabung", "Merge")) }
+            }
+        )
+    }
+    val ready = online && !busy
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val pickFirst = tr("Pilih dokumen, lalu ketuk Baca teks", "Pick a document, then tap Read text")
+    val importPdfTool = Tool(tr("Impor", "Import"), ready) { pickPdf.launch(arrayOf("application/pdf", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")) }
+    val imageTool = Tool(tr("Gambar ke PDF", "Image to PDF"), ready) { pickImages.launch(arrayOf("image/*")) }
+    val signTool = Tool(tr("TTD", "Sign"), ready, onSign)
+    var creating by remember { mutableStateOf(false) }
+    var folder by remember { mutableStateOf<File?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    var moving by remember { mutableStateOf<File?>(null) }
+    var folderName by remember { mutableStateOf("") }
+    val newTool = Tool(tr("Buat Baru", "New"), ready) { creating = true }
+    if (creating) AlertDialog(
+        onDismissRequest = { creating = false }, confirmButton = {},
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                templates.forEach { (title, body) ->
+                    TextButton({
+                        creating = false
+                        val file = newFile(context, title, "docx")
+                        writeDocx(file, body); onOpen(file)
+                    }) { Text(title) }
+                    if (body.isEmpty()) TextButton({
+                        creating = false
+                        onOpen(newFile(context, "Catatan", "txt").apply { writeText("") })
+                    }) { Text("TXT / Markdown") }
+                }
+            }
+        }
+    )
+    if (adding) AlertDialog(
+        onDismissRequest = { adding = false },
+        text = { OutlinedTextField(folderName, { folderName = it.filter { c -> c.isLetterOrDigit() || c == ' ' } }) },
+        confirmButton = { TextButton({
+            if (folderName.isNotBlank()) File(context.filesDir, "folders/${folderName.trim()}").mkdirs()
+            folderName = ""; adding = false
+        }) { Text("OK") } }
+    )
+    moving?.let { file ->
+        AlertDialog(
+            onDismissRequest = { moving = null }, confirmButton = {},
+            title = { Text(tr("Pindah ke", "Move to")) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    (listOf(context.filesDir) + folders(context)).forEach { dir ->
+                        TextButton({
+                            if (dir != file.parentFile) file.renameTo(free(dir, file.nameWithoutExtension, file.extension))
+                            docs = documents(context); moving = null
+                        }) { Text(if (dir == context.filesDir) tr("Tanpa folder", "No folder") else dir.name) }
+                    }
+                }
+            }
+        )
+    }
+    Scaffold(bottomBar = {
+        Row(
+            Modifier.navigationBarsPadding().padding(12.dp).glass().padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            @Composable
+            fun RowScope.item(i: Int, label: String) {
+                TextButton(onClick = { tab = i }, contentPadding = PaddingValues(0.dp), modifier = Modifier.weight(1f)) {
+                    Text(label, fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal)
+                }
+            }
+            item(0, tr("Beranda", "Home"))
+            item(1, "File")
+            Button(
+                onClick = ::scan, enabled = ready, shape = CircleShape,
+                contentPadding = PaddingValues(0.dp), modifier = Modifier.size(72.dp)
+            ) { Text(tr("Pindai", "Scan")) }
+            item(2, tr("Alat", "Tools"))
+            item(3, tr("Profil", "Profile"))
+        }
+    }) { padding ->
+        Column(Modifier.padding(padding).padding(horizontal = 20.dp, vertical = 12.dp), Arrangement.spacedBy(14.dp)) {
+            Text("KayScanner", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            if (!online) Text(tr("Mode baca. Sambungkan internet untuk memindai dan mengedit.", "Read-only mode. Connect to scan and edit."))
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (tab < 2) OutlinedTextField(
+                query, { query = it }, Modifier.fillMaxWidth().glass(), singleLine = true,
+                shape = RoundedCornerShape(20.dp),
+                placeholder = { Text(tr("Cari nama dokumen", "Search file name")) }
+            )
+            if (tab == 0) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(importPdfTool, Tool("OCR", ready) { tab = 1; toast(pickFirst) }, signTool, newTool).forEach {
+                        Box(
+                            Modifier.weight(1f).height(72.dp).glass().clickable(enabled = it.enabled, onClick = it.run),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(it.label, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.alpha(if (it.enabled) 1f else 0.4f))
+                        }
+                    }
+                }
+                Text(tr("Terbaru", "Recent"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            }
+            if (tab == 1) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
+                FilterChip(folder == null, { folder = null }, { Text(tr("Semua", "All")) })
+                folders(context).forEach { dir -> FilterChip(folder == dir, { folder = dir }, { Text(dir.name) }) }
+                AssistChip({ adding = true }, { Text("+ Folder") })
+            }
+            if (tab < 2) {
+                val shown = docs.filter {
+                    (tab == 0 || folder == null || it.parentFile == folder) &&
+                        (it.name.contains(query, ignoreCase = true) || (query.length > 2 && it.extension != "pdf" &&
+                            runCatching { readText(it).contains(query, ignoreCase = true) }.getOrDefault(false)))
+                }
+                if (shown.isEmpty()) Text(tr("Belum ada dokumen", "No documents yet"))
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(shown) { file ->
+                        Row(
+                            Modifier.fillMaxWidth().glass().clickable { onOpen(file) }.padding(12.dp),
+                            Arrangement.spacedBy(12.dp), Alignment.CenterVertically
+                        ) {
+                            Box(Modifier.size(48.dp, 60.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp)), Alignment.Center) {
+                                Text(file.extension.uppercase(), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelSmall)
+                            }
+                            Text(file.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                            if (tab == 1) TextButton({ moving = file }) { Text(tr("Pindah", "Move")) }
+                        }
+                    }
+                }
+            }
+            if (tab == 2) ToolGrid(listOf(
+                importPdfTool, imageTool, signTool, newTool,
+                Tool(tr("Gabung PDF", "Merge PDF"), ready && docs.size > 1) { merging = true }
+            ), Modifier.fillMaxWidth())
+            if (tab == 3) Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
+                SettingsPanel(onAbout)
             }
         }
     }
 }
+
+@Composable
+fun Modifier.glass(): Modifier = this
+    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f), MaterialTheme.shapes.large)
+    .border(if (Prefs.concept == 2) 2.dp else 1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
