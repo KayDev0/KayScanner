@@ -1,0 +1,24 @@
+<resources>
+    <string name="scan">Scan</string>
+    <string name="sign">Signature</string>
+    <string name="read_only">Read-only mode. Connect to the internet to scan and edit.</string>
+    <string name="recent">Recent</string>
+    <string name="empty">No documents yet</string>
+    <string name="clear">Clear</string>
+    <string name="back">Back</string>
+    <string name="scan_failed">Scanner could not start</string>
+    <string name="save">Save</string>
+    <string name="sign_page">Sign this page</string>
+    <string name="no_signature">Create a signature first</string>
+    <string name="signed">Signed copy saved</string>
+    <string name="failed">Failed</string>
+    <string name="previous">Previous</string>
+    <string name="next">Next</string>
+    <string name="read_text">Read text</string>
+    <string name="no_text">No text found</string>
+    <string name="share">Share</string>
+    <string name="close">Close</string>
+    <string name="about">About</string>
+    <string name="developer">Developer</string>
+    <string name="no_app">No app can open this</string>
+</resources>

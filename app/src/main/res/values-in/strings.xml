@@ -1,0 +1,24 @@
+<resources>
+    <string name="scan">Pindai</string>
+    <string name="sign">Tanda Tangan</string>
+    <string name="read_only">Mode baca. Sambungkan internet untuk memindai dan mengedit.</string>
+    <string name="recent">Terbaru</string>
+    <string name="empty">Belum ada dokumen</string>
+    <string name="clear">Hapus</string>
+    <string name="back">Kembali</string>
+    <string name="scan_failed">Pemindai tidak bisa dibuka</string>
+    <string name="save">Simpan</string>
+    <string name="sign_page">Tanda tangani halaman ini</string>
+    <string name="no_signature">Buat tanda tangan dulu</string>
+    <string name="signed">Salinan bertanda tangan disimpan</string>
+    <string name="failed">Gagal</string>
+    <string name="previous">Sebelumnya</string>
+    <string name="next">Berikutnya</string>
+    <string name="read_text">Baca teks</string>
+    <string name="no_text">Teks tidak ditemukan</string>
+    <string name="share">Bagikan</string>
+    <string name="close">Tutup</string>
+    <string name="about">Tentang</string>
+    <string name="developer">Pengembang</string>
+    <string name="no_app">Tidak ada aplikasi untuk membukanya</string>
+</resources>
