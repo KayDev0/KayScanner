@@ -25,10 +25,10 @@ fun trashDir(c: Context) = File(root(c), "trash")
 fun folders(c: Context) = File(root(c), "folders").listFiles { f -> f.isDirectory }?.sortedBy { it.name }.orEmpty()
 fun trash(c: Context, f: File): Boolean {
     val target = free(trashDir(c), f.nameWithoutExtension, f.extension)
-    return f.renameTo(target).also { if (it) target.setLastModified(System.currentTimeMillis()) }
+    return moveDoc(c, f, target).also { if (it) target.setLastModified(System.currentTimeMillis()) }
 }
 fun purgeTrash(c: Context) = trashDir(c).listFiles()
-    ?.filter { System.currentTimeMillis() - it.lastModified() > 30L * 86_400_000 }?.forEach { it.delete() }
+    ?.filter { System.currentTimeMillis() - it.lastModified() > 30L * 86_400_000 }?.forEach { dropHistory(c, it); it.delete() }
 
 // Tanda tangan tidak ikut: kunci enkripsinya hanya ada di HP ini.
 fun backup(c: Context, out: java.io.OutputStream) = ZipOutputStream(out).use { zip ->

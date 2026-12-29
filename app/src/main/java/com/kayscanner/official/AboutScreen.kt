@@ -188,8 +188,8 @@ fun SettingsPanel(onAbout: () -> Unit) {
                 binned.forEach { f ->
                     Text(f.name)
                     Row {
-                        TextButton({ f.renameTo(free(root(context), f.nameWithoutExtension, f.extension)); binned = binned - f }) { Text(tr("Pulihkan", "Restore")) }
-                        TextButton({ f.delete(); binned = binned - f }) { Text(tr("Hapus permanen", "Delete forever")) }
+                        TextButton({ moveDoc(context, f, free(root(context), f.nameWithoutExtension, f.extension)); binned = binned - f }) { Text(tr("Pulihkan", "Restore")) }
+                        TextButton({ dropHistory(context, f); f.delete(); binned = binned - f }) { Text(tr("Hapus permanen", "Delete forever")) }
                     }
                 }
             }

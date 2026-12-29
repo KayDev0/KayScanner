@@ -37,15 +37,21 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var index by rememberSaveable(file.path) { mutableIntStateOf(Prefs.page.also { Prefs.page = 0 }) }
+    var version by remember(file) { mutableIntStateOf(0) }
+    var before by remember(file) { mutableStateOf(false) }
+    var confirmRevert by remember { mutableStateOf(false) }
     var placing by remember { mutableStateOf<Bitmap?>(null) }
     var busy by remember { mutableStateOf(false) }
-    val shown by produceState<Pair<Bitmap, Int>?>(null, file, index) {
-        value = withContext(Dispatchers.IO) { runCatching { render(file, index) }.getOrNull() }
+    val shown by produceState<Pair<Bitmap, Int>?>(null, file, index, version, before) {
+        value = withContext(Dispatchers.IO) { runCatching {
+                val source = if (before) original(context, file) else file
+                render(source, index.coerceAtMost(render(source, 0, 100).second - 1))
+            }.getOrNull() }
     }
     fun toast(id: Int) = Toast.makeText(context, id, Toast.LENGTH_SHORT).show()
     var ask by remember { mutableStateOf<String?>(null) }
     var input by remember { mutableStateOf("") }
-    val saved = tr("Selesai. Ini salinan hasilnya.", "Done. This is the new copy.")
+    val saved = tr("Perubahan disimpan", "Changes saved")
     val failed = tr("Gagal", "Failed")
     val noSign = tr("Buat tanda tangan dulu", "Create a signature first")
     fun message(value: String) = Toast.makeText(context, value, Toast.LENGTH_SHORT).show()
@@ -56,7 +62,12 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
             message(if (result.isSuccess) success else failed)
             if (result.isSuccess) notifyDone(context, success)
             busy = false
-            (result.getOrNull() as? File)?.let(onOpen)
+            val output = result.getOrNull() as? File
+            if (output != null && output != file) onOpen(output)
+            else {
+                runCatching { render(file, 0, 100).second }.onSuccess { index = index.coerceIn(0, it - 1) }
+                version++
+            }
         }
     }
     val savedFile = tr("Tersimpan", "Saved")
@@ -120,8 +131,8 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                     val value = input.trim()
                     ask = null
                     when (kind) {
-                                                "lock" -> work { protect(context, file, value); null }
-                        "name" -> if (file.renameTo(newFile(context, value))) onBack() else message(failed)
+                                                "lock" -> work { lockDocument(context, file, value) }
+                        "name" -> if (moveDoc(context, file, free(file.parentFile!!, newFile(context, value).nameWithoutExtension, "pdf"))) onBack() else message(failed)
                         else -> if (trash(context, file)) onBack() else message(failed)
                     }
                 }) { Text("OK") }
@@ -184,7 +195,6 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
     if (drawing && canvasPage != null) {
         Annotate(canvasPage.first, { drawing = false }) { overlay ->
             drawing = false
-            Prefs.page = index
             work { annotate(context, file, index, overlay) }
         }
         return
@@ -194,7 +204,6 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
     if (signing != null && current != null) {
         PlaceSignature(current.first, signing, { placing = null }) { fx, fy, scale ->
             placing = null
-            Prefs.page = index
             work { signPdf(context, file, index, signing, fx, fy, scale) }
         }
         return
@@ -216,6 +225,20 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                 Text("${index + 1} / $count")
                 TextButton(onClick = { index++ }, enabled = index < count - 1) { Text(stringResource(R.string.next)) }
             }
+            val changed = remember(version) { original(context, file).exists() }
+            val canUndo = remember(version) { previous(context, file).exists() }
+            if (changed) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                FilterChip(before, { before = !before }, { Text(if (before) tr("Sebelum", "Before") else tr("Sesudah", "After")) })
+                TextButton({ work { undo(context, file) } }, enabled = online && !busy && canUndo) { Text(tr("Urungkan", "Undo")) }
+                TextButton({ confirmRevert = true }, enabled = online && !busy) { Text(tr("Kembalikan asli", "Revert")) }
+            }
+            if (confirmRevert) AlertDialog(
+                onDismissRequest = { confirmRevert = false },
+                title = { Text(tr("Kembalikan ke versi asli?", "Revert to the original?")) },
+                text = { Text(tr("Semua perubahan akan hilang.", "All changes will be lost.")) },
+                confirmButton = { TextButton({ confirmRevert = false; before = false; work { revert(context, file) } }) { Text("OK") } },
+                dismissButton = { TextButton({ confirmRevert = false }) { Text(tr("Batal", "Cancel")) } }
+            )
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                 TextButton({
                     marks = if ("$index" in marks) marks - "$index" else marks + "$index"
@@ -225,7 +248,7 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                 TextButton({ night = !night }) { Text(if (night) tr("Mode terang", "Light") else tr("Mode malam", "Night")) }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            val any = online && !busy
+            val any = online && !busy && !before
             val page = any && count > 0
             fun open(kind: String) { input = ""; ask = kind }
             ToolGrid(listOf(
@@ -242,8 +265,8 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                 Tool(tr("Hapus halaman", "Delete page"), page && count > 1, R.drawable.ic_trash) { work { removePage(context, file, index) } },
                 Tool(tr("Kompres", "Compress"), page, R.drawable.ic_zip) { levels = true },
                 Tool(tr("Coret dan teks", "Draw and text"), page, R.drawable.ic_pen) { drawing = true },
-                Tool(tr("Geser ke depan", "Move earlier"), page && index > 0, R.drawable.ic_prev) { Prefs.page = index - 1; work { movePage(context, file, index, index - 1) } },
-                Tool(tr("Geser ke belakang", "Move later"), page && index < count - 1, R.drawable.ic_nxt) { Prefs.page = index + 1; work { movePage(context, file, index, index + 1) } },
+                Tool(tr("Geser ke depan", "Move earlier"), page && index > 0, R.drawable.ic_prev) { val from = index; work { movePage(context, file, from, from - 1) }; index = from - 1 },
+                Tool(tr("Geser ke belakang", "Move later"), page && index < count - 1, R.drawable.ic_nxt) { val from = index; work { movePage(context, file, from, from + 1) }; index = from + 1 },
                 Tool(tr("Pisah semua", "Split all"), page && count > 1, R.drawable.ic_file) { work(savedFile) { splitAll(context, file) } },
                 Tool(tr("Jadi JPG", "To JPG"), page, R.drawable.ic_image) { images.launch(null) },
                 Tool(tr("Kunci sandi", "Lock"), page, R.drawable.ic_lock) { open("lock") },

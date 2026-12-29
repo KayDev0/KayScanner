@@ -98,11 +98,8 @@ fun EditorScreen(file: File, online: Boolean, onBack: () -> Unit) {
     val failed = tr("Gagal menyimpan", "Could not save")
     fun persist(): Boolean = runCatching {
         if (!viewOnly && original != null && text != original) {
-            if (!docx) file.writeText(text) else {
-                // DOCX dari luar disimpan sebagai salinan agar format aslinya tidak hilang
-                val ours = ZipFile(file).use { it.size() == 3 }
-                writeDocx(if (ours) file else free(file.parentFile!!, file.nameWithoutExtension + "_edit", "docx"), text)
-            }
+            snapshot(context, file)
+            if (docx) writeDocx(file, text) else file.writeText(text)
         }
     }.isSuccess
     fun leave() {
@@ -133,6 +130,7 @@ fun EditorScreen(file: File, online: Boolean, onBack: () -> Unit) {
                 TextButton({ prefix("# ") }) { Text(tr("Judul", "Heading")) }
                 TextButton({ prefix("- ") }) { Text(tr("Daftar", "List")) }
             }
+            if (online && original(context, file).exists()) TextButton({ revert(context, file); onBack() }) { Text(tr("Kembalikan ke asli", "Revert to original")) }
             Text(file.name, style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(field, { field = it }, Modifier.fillMaxWidth().weight(1f), shape = MaterialTheme.shapes.large,
                 textStyle = if (docx) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodySmall.copy(

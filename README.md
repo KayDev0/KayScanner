@@ -25,6 +25,8 @@ Aplikasi Android untuk memindai, membaca teks, dan menandatangani dokumen. Grati
 - Pilihan bahasa, favorit, tag, pengingat cadangan dan Sampah
 - Isi formulir PDF, lihat teks XLSX dan PPTX
 - Pindai QR, mode KTP, coret dan teks, urutkan dan pisah halaman, PDF ke JPG
+- Satu dokumen dengan versi sebelum dan sesudah, urungkan, dan kembalikan asli
+- Pilih banyak file, bagikan dari daftar, dan gambar mini halaman pertama
 - **Halaman Tentang**
 
 ## Rencana berikutnya

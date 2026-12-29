@@ -103,8 +103,8 @@ fun SheetScreen(file: File, online: Boolean, onBack: () -> Unit) {
     fun leave() {
         val saved = runCatching {
             if (changed && original != null) {
-                val ours = file.extension.lowercase() == "csv" || ZipFile(file).use { it.size() == 5 }
-                writeSheet(if (ours) file else free(file.parentFile!!, file.nameWithoutExtension + "_edit", "xlsx"), cells)
+                snapshot(context, file)
+                writeSheet(file, cells)
             }
         }
         if (saved.isSuccess) onBack() else fail()
@@ -125,6 +125,7 @@ fun SheetScreen(file: File, online: Boolean, onBack: () -> Unit) {
             TextButton({ if (trash(context, file)) onBack() }, enabled = online) { Text(tr("Hapus", "Delete")) }
         }
         Row {
+            if (online && original(context, file).exists()) TextButton({ revert(context, file); onBack() }) { Text(tr("Kembalikan asli", "Revert")) }
             TextButton({ rows += 10 }) { Text(tr("+ Baris", "+ Rows")) }
             TextButton({ cols++ }) { Text(tr("+ Kolom", "+ Column")) }
         }

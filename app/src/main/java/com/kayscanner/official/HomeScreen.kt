@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.kayscanner.official
 
 import android.app.Activity
@@ -24,6 +26,8 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import java.io.File
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.combinedClickable
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -170,6 +174,8 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
     var folder by remember { mutableStateOf<File?>(null) }
     var adding by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf<File?>(null) }
+    var selected by remember { mutableStateOf(setOf<File>()) }
+    var deleting by remember { mutableStateOf(false) }
     var onlyFavorite by remember { mutableStateOf(false) }
     var tagText by remember { mutableStateOf("") }
     var favorite by remember { mutableStateOf(false) }
@@ -217,7 +223,7 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
                     Text(tr("Pindah ke", "Move to"))
                     (listOf(root(context)) + folders(context)).forEach { dir ->
                         TextButton({
-                            if (dir != file.parentFile) file.renameTo(free(dir, file.nameWithoutExtension, file.extension))
+                            if (dir != file.parentFile) moveDoc(context, file, free(dir, file.nameWithoutExtension, file.extension))
                             docs = documents(context); moving = null
                         }) { Text(if (dir == root(context)) tr("Tanpa folder", "No folder") else dir.name) }
                     }
@@ -225,6 +231,16 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
             }
         )
     }
+    androidx.activity.compose.BackHandler(selected.isNotEmpty()) { selected = emptySet() }
+    if (deleting) AlertDialog(
+        onDismissRequest = { deleting = false },
+        title = { Text(tr("Pindahkan ke Sampah?", "Move to Trash?") + " (${selected.size})") },
+        confirmButton = { TextButton({
+            selected.forEach { trash(context, it) }
+            selected = emptySet(); deleting = false; docs = documents(context)
+        }) { Text("OK") } },
+        dismissButton = { TextButton({ deleting = false }) { Text(tr("Batal", "Cancel")) } }
+    )
     Scaffold(bottomBar = {
         Row(
             Modifier.navigationBarsPadding().padding(12.dp).glass().padding(4.dp),
@@ -256,7 +272,8 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (tab < 2) OutlinedTextField(
                 query, { query = it }, Modifier.fillMaxWidth().glass(), singleLine = true,
-                shape = RoundedCornerShape(20.dp),
+                shape = MaterialTheme.shapes.large,
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent),
                 leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
                 placeholder = { Text(tr("Cari nama dokumen", "Search file name")) }
             )
@@ -297,22 +314,43 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
                             runCatching { readText(it).contains(query, ignoreCase = true) }.getOrDefault(false)))
                 }
                 if (shown.isEmpty()) Text(tr("Belum ada dokumen", "No documents yet"))
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (selected.isNotEmpty()) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    Text("${selected.size}", fontWeight = FontWeight.Bold)
+                    TextButton({ shareFiles(context, selected.toList()) }) { Text(tr("Bagikan", "Share")) }
+                    TextButton({ deleting = true }, enabled = ready) { Text(tr("Hapus", "Delete")) }
+                    TextButton({
+                        val files = selected.toList(); selected = emptySet()
+                        work { merge(context, files) }
+                    }, enabled = ready && selected.size > 1 && selected.all { it.extension == "pdf" }) { Text(tr("Gabung", "Merge")) }
+                    TextButton({ selected = emptySet() }) { Text(tr("Batal", "Cancel")) }
+                } else if (shown.isNotEmpty()) Text(tr("Tekan lama untuk memilih beberapa file", "Long press to select files"), style = MaterialTheme.typography.labelSmall)
+                LazyColumn(
+                    contentPadding = PaddingValues(end = 6.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     items(shown) { file ->
+                        fun toggle() { selected = if (file in selected) selected - file else selected + file }
                         Row(
-                            Modifier.fillMaxWidth().glass().clickable { onOpen(file) }.padding(12.dp),
-                            Arrangement.spacedBy(12.dp), Alignment.CenterVertically
+                            Modifier.fillMaxWidth().glass().combinedClickable(
+                                onClick = { if (selected.isEmpty()) onOpen(file) else toggle() },
+                                onLongClick = { toggle() }
+                            ).padding(12.dp),
+                            Arrangement.spacedBy(10.dp), Alignment.CenterVertically
                         ) {
-                            Box(Modifier.size(48.dp, 60.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp)), Alignment.Center) {
-                                Text(file.extension.uppercase(), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
-                                    style = MaterialTheme.typography.labelSmall)
-                            }
+                            if (selected.isNotEmpty()) Checkbox(file in selected, { toggle() })
+                            Thumbnail(file)
                             Column(Modifier.weight(1f)) {
-                                Text(file.name, fontWeight = FontWeight.SemiBold)
+                                Text(file.name, fontWeight = FontWeight.SemiBold, maxLines = 2,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                 val info = listOf(if (isFavorite(context, file)) tr("Favorit", "Favorite") else "", tags(context, file)).filter { it.isNotBlank() }
                                 if (info.isNotEmpty()) Text(info.joinToString(" · "), style = MaterialTheme.typography.labelSmall)
                             }
-                            if (tab == 1) TextButton({ tagText = tags(context, file); favorite = isFavorite(context, file); moving = file }) { Text(tr("Atur", "Edit")) }
+                            if (selected.isEmpty()) {
+                                IconButton({ shareFiles(context, listOf(file)) }) { Icon(painterResource(R.drawable.ic_send), tr("Bagikan", "Share")) }
+                                if (tab == 1) IconButton({ tagText = tags(context, file); favorite = isFavorite(context, file); moving = file }) {
+                                    Icon(painterResource(R.drawable.ic_pen), tr("Atur", "Edit"))
+                                }
+                            }
                         }
                     }
                 }
@@ -346,3 +384,18 @@ fun Modifier.glass(): Modifier = if (Prefs.concept == 2) {
         Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surface.copy(alpha = 0.95f), MaterialTheme.colorScheme.surface.copy(alpha = 0.6f))),
         MaterialTheme.shapes.large)
     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
+
+@Composable
+fun Thumbnail(file: File) {
+    val picture by produceState<android.graphics.Bitmap?>(null, file.path, file.lastModified()) {
+        value = withContext(Dispatchers.IO) {
+            if (file.extension.lowercase() != "pdf") null else runCatching { render(file, 0, 144).first }.getOrNull()
+        }
+    }
+    Box(Modifier.size(48.dp, 64.dp).background(Color.White, RoundedCornerShape(6.dp)).border(1.dp, Color.LightGray, RoundedCornerShape(6.dp)), Alignment.Center) {
+        val image = picture
+        if (image != null) androidx.compose.foundation.Image(image.asImageBitmap(), null, Modifier.fillMaxSize(),
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.TopCenter)
+        else Text(file.extension.uppercase(), color = Color(0xFF4560F0), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+    }
+}

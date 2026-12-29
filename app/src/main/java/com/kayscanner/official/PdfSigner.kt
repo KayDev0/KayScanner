@@ -28,13 +28,13 @@ import com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
 
 fun documents(context: Context): List<File> = root(context).walkTopDown()
-    .onEnter { it.name != "trash" }
+    .onEnter { it.name != "trash" && it.name != "history" }
     .filter { it.isFile && it.extension.lowercase() in listOf("pdf", "txt", "docx", "xlsx", "pptx", "csv", "md") }
     .sortedByDescending { it.lastModified() }.toList()
 
 fun newFile(context: Context, name: String, ext: String = "pdf"): File {
     val base = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(60).ifBlank { "Dokumen" }
-    return free(root(context), base, ext)
+    return free(root(context), base, ext).also { dropHistory(context, it) }
 }
 
 fun root(context: Context): File = context.getExternalFilesDir(null) ?: context.filesDir
@@ -112,21 +112,21 @@ fun merge(context: Context, files: List<File>) {
 }
 
 // Menyimpan hasil perubahan sebagai salinan, file asli tetap utuh.
-private fun edit(context: Context, source: File, suffix: String, change: (PDDocument) -> Unit): File {
-    val target = newFile(context, "${source.nameWithoutExtension}_$suffix")
+private fun edit(context: Context, source: File, change: (PDDocument) -> Unit): File {
+    val temp = File(context.cacheDir, "edit.pdf")
     PDDocument.load(source).use {
         change(it)
-        it.save(target)
+        it.save(temp)
     }
-    return target
+    return commit(context, source, temp)
 }
 
-fun rotate(context: Context, source: File, i: Int) = edit(context, source, "putar") {
+fun rotate(context: Context, source: File, i: Int) = edit(context, source) {
     val page = it.getPage(i)
     page.rotation = (page.rotation + 90) % 360
 }
 
-fun removePage(context: Context, source: File, i: Int) = edit(context, source, "hapus") { it.removePage(i) }
+fun removePage(context: Context, source: File, i: Int) = edit(context, source) { it.removePage(i) }
 
 fun extractPage(context: Context, source: File, i: Int): File {
     val target = newFile(context, "${source.nameWithoutExtension}_hal${i + 1}")
@@ -139,15 +139,21 @@ fun extractPage(context: Context, source: File, i: Int): File {
     return target
 }
 
-fun protect(context: Context, source: File, password: String) = edit(context, source, "terkunci") {
+fun protect(context: Context, source: File, password: String) = edit(context, source) {
     val policy = StandardProtectionPolicy(password, password, AccessPermission())
     policy.encryptionKeyLength = 128
     it.protect(policy)
 }
 
+fun lockDocument(context: Context, source: File, password: String) {
+    protect(context, source, password)
+    dropHistory(context, source)
+    meta(context).edit().remove("text:${source.name}").apply()
+}
+
 // Halaman dijadikan gambar JPEG, jadi teks di dalamnya tidak bisa dipilih lagi.
 fun compress(context: Context, source: File, width: Int = 1000, quality: Float = 0.6f): File {
-    val target = newFile(context, "${source.nameWithoutExtension}_kompres")
+    val target = File(context.cacheDir, "compress.pdf")
     PDDocument().use { out ->
         val count = render(source, 0, 100).second
         for (i in 0 until count) {
@@ -160,7 +166,7 @@ fun compress(context: Context, source: File, width: Int = 1000, quality: Float =
         }
         out.save(target)
     }
-    return target
+    return commit(context, source, target)
 }
 
 private fun visual(page: PDPage): Triple<PdfMatrix, Float, Float> {
@@ -199,7 +205,7 @@ private fun stamp(document: PDDocument, i: Int, bitmap: Bitmap, scale: Float, op
 }
 
 fun signPdf(context: Context, source: File, i: Int, signature: Bitmap, fx: Float, fy: Float, scale: Float) =
-    edit(context, source, "ttd") { stamp(it, i, signature, scale, 1f, fx, fy) }
+    edit(context, source) { stamp(it, i, signature, scale, 1f, fx, fy) }
 
 fun textBitmap(text: String): Bitmap {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 120f; color = Color.RED }
@@ -209,7 +215,7 @@ fun textBitmap(text: String): Bitmap {
 }
 
 fun watermark(context: Context, source: File, mark: Bitmap, fx: Float, fy: Float, scale: Float, opacity: Float, angle: Float, tiled: Boolean) =
-    edit(context, source, "wm") { document ->
+    edit(context, source) { document ->
         var bitmap = Bitmap.createBitmap(mark, 0, 0, mark.width, mark.height, android.graphics.Matrix().apply { postRotate(angle) }, true)
         if (tiled) {
             val sheet = Bitmap.createBitmap(1000, 1414, Bitmap.Config.ARGB_8888)
@@ -232,7 +238,7 @@ fun watermark(context: Context, source: File, mark: Bitmap, fx: Float, fy: Float
 fun makeSearchable(context: Context, source: File): File {
     val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     val all = StringBuilder()
-    val target = edit(context, source, "ocr") { document ->
+    val target = edit(context, source) { document ->
         for (i in 0 until document.numberOfPages) {
             val bitmap = render(source, i, 1600).first
             val result = Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)))
@@ -273,7 +279,7 @@ fun formFields(source: File): List<Pair<String, String>> = PDDocument.load(sourc
     }.orEmpty()
 }
 
-fun fillForm(context: Context, source: File, values: Map<String, String>) = edit(context, source, "isi") { document ->
+fun fillForm(context: Context, source: File, values: Map<String, String>) = edit(context, source) { document ->
     val form = document.documentCatalog.acroForm!!
     values.forEach { (name, value) ->
         when (val field = form.getField(name)) {
@@ -284,9 +290,9 @@ fun fillForm(context: Context, source: File, values: Map<String, String>) = edit
 }
 
 fun annotate(context: Context, source: File, i: Int, overlay: Bitmap) =
-    edit(context, source, "coret") { stamp(it, i, overlay, 1f, 1f, 0.5f, 0.5f, 1f) }
+    edit(context, source) { stamp(it, i, overlay, 1f, 1f, 0.5f, 0.5f, 1f) }
 
-fun movePage(context: Context, source: File, i: Int, target: Int) = edit(context, source, "urut") {
+fun movePage(context: Context, source: File, i: Int, target: Int) = edit(context, source) {
     val page = it.getPage(i)
     it.removePage(i)
     if (target < it.numberOfPages) it.pages.insertBefore(page, it.getPage(target)) else it.addPage(page)
