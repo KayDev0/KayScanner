@@ -19,7 +19,7 @@ import androidx.activity.compose.BackHandler
 
 private fun xml(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-// Format disunting dengan penanda: # judul, - daftar, **tebal**, __miring__
+// Tebal, miring, dan judul disimpan sebagai penanda tersembunyi; daftar sebagai "- "
 fun readText(f: File): String {
     if (f.extension.lowercase() in listOf("xlsx", "pptx")) return officeText(f)
     if (f.extension.lowercase() != "docx") return f.readText()
@@ -32,12 +32,12 @@ fun readText(f: File): String {
             var t = token.findAll(r.value).joinToString("") {
                 when (it.value) { "<w:tab/>" -> "\t"; "<w:br/>" -> "\n"; else -> it.groupValues[1] }
             }
-            if (t.isNotEmpty() && !heading && "<w:b/>" in r.value) t = "**$t**"
-            if (t.isNotEmpty() && "<w:i/>" in r.value) t = "__${t}__"
+            if (t.isNotEmpty() && !heading && "<w:b/>" in r.value) t = "$BOLD$t$BOLD"
+            if (t.isNotEmpty() && "<w:i/>" in r.value) t = "$ITALIC$t$ITALIC"
             t
-        }.replace("****", "").replace("____", "")
+        }.replace("$BOLD$BOLD", "").replace("$ITALIC$ITALIC", "")
         if (line.startsWith("\u2022 ")) line = "- " + line.drop(2)
-        if (heading) "# $line" else line
+        if (heading) "$HEADING$line" else line
     }.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 }
 
@@ -49,14 +49,14 @@ fun writeDocx(f: File, text: String) = ZipOutputStream(f.outputStream()).use { z
     put("[Content_Types].xml", """$head<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>""")
     put("_rels/.rels", """$head<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>""")
     val paragraphs = text.split("\n").joinToString("") { raw ->
-        val heading = raw.startsWith("# ")
-        val line = if (heading) raw.drop(2) else if (raw.startsWith("- ")) "\u2022 " + raw.drop(2) else raw
+        val heading = raw.startsWith(HEADING)
+        val line = if (heading) raw.drop(1) else if (raw.startsWith("- ")) "\u2022 " + raw.drop(2) else raw
         var bold = false
         var italic = false
-        val runs = Regex("\\*\\*|__|(?:(?!\\*\\*|__).)+").findAll(line).joinToString("") {
+        val runs = Regex("$BOLD|$ITALIC|[^$BOLD$ITALIC]+").findAll(line).joinToString("") {
             when (it.value) {
-                "**" -> { bold = !bold; "" }
-                "__" -> { italic = !italic; "" }
+                "$BOLD" -> { bold = !bold; "" }
+                "$ITALIC" -> { italic = !italic; "" }
                 else -> {
                     val style = (if (bold || heading) "<w:b/>" else "") + (if (italic) "<w:i/>" else "") + (if (heading) "<w:sz w:val=\"32\"/>" else "")
                     "<w:r><w:rPr>$style</w:rPr><w:t xml:space=\"preserve\">${xml(it.value)}</w:t></w:r>"
@@ -117,24 +117,24 @@ fun EditorScreen(file: File, online: Boolean, onBack: () -> Unit) {
             }
         }.onFailure { Toast.makeText(context, failed, Toast.LENGTH_SHORT).show() }
     }
-    Scaffold { padding ->
-        Column(Modifier.padding(padding).padding(16.dp).imePadding()) {
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                TextButton({ leave() }) { Text(tr("Simpan & kembali", "Save & back")) }
-                TextButton({ export.launch(file.name) }, enabled = online) { Text(tr("Simpan ke HP", "Save to phone")) }
-                TextButton({ if (trash(context, file)) onBack() }, enabled = online) { Text(tr("Hapus", "Delete")) }
-            }
-            if (docx && online) Row {
-                TextButton({ wrap("**") }) { Text(tr("Tebal", "Bold")) }
-                TextButton({ wrap("__") }) { Text(tr("Miring", "Italic")) }
-                TextButton({ prefix("# ") }) { Text(tr("Judul", "Heading")) }
-                TextButton({ prefix("- ") }) { Text(tr("Daftar", "List")) }
-            }
-            if (online && original(context, file).exists()) TextButton({ revert(context, file); onBack() }) { Text(tr("Kembalikan ke asli", "Revert to original")) }
-            Text(file.name, style = MaterialTheme.typography.titleMedium)
+    val colors = paper()
+    Scaffold(containerColor = colors.back, contentColor = colors.ink) { padding ->
+        Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding().padding(horizontal = 8.dp)) {
+            DocBar(file.name, { leave() }, online, original(context, file).exists(), { export.launch(file.name) },
+                { if (trash(context, file)) onBack() }, { revert(context, file); onBack() })
             OutlinedTextField(field, { field = it }, Modifier.fillMaxWidth().weight(1f), shape = MaterialTheme.shapes.large,
-                textStyle = if (docx) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodySmall.copy(
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), readOnly = viewOnly || !online || original == null)
+                textStyle = (if (docx) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)).copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+                visualTransformation = if (docx) HideMarks else androidx.compose.ui.text.input.VisualTransformation.None,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = colors.sheet, unfocusedContainerColor = colors.sheet,
+                    focusedTextColor = colors.ink, unfocusedTextColor = colors.ink, unfocusedBorderColor = colors.line), readOnly = viewOnly || !online || original == null)
+            if (docx && online) Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
+                TextButton({ wrap("$BOLD") }) { Text("B", fontWeight = androidx.compose.ui.text.font.FontWeight.Black) }
+                TextButton({ wrap("$ITALIC") }) { Text("I", fontStyle = androidx.compose.ui.text.font.FontStyle.Italic) }
+                TextButton({ prefix("$HEADING") }) { Text(tr("Judul", "Heading")) }
+                TextButton({ prefix("- ") }) { Text(tr("• Daftar", "• List")) }
+            }
         }
     }
 }

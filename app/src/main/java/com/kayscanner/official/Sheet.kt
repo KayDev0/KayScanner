@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -17,6 +18,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import java.io.File
+import androidx.compose.ui.text.font.FontWeight
 import java.util.zip.*
 
 fun column(i: Int): String = (if (i >= 26) column(i / 26 - 1) else "") + ('A' + i % 26)
@@ -46,7 +48,8 @@ fun readSheet(f: File): Map<Pair<Int, Int>, String> {
             val col = letters.fold(0) { n, ch -> n * 26 + (ch - 'A' + 1) } - 1
             val formula = Regex("<f(?: [^>]*)?>([^<]*)</f>").find(inner)?.groupValues?.get(1)
             val value = Regex("<(?:v|t)(?: [^>]*)?>([^<]*)<").find(inner)?.groupValues?.get(1).orEmpty()
-            val result = if (formula != null) "=$formula" else if ("t=\"s\"" in attributes) shared.getOrNull(value.toIntOrNull() ?: -1).orEmpty() else value
+            val result = if (formula != null) "=$formula" else if ("t=\"s\"" in attributes) shared.getOrNull(value.toIntOrNull() ?: -1).orEmpty()
+                else if ("t=\"" in attributes) value else value.toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: value
             cells[(row.toInt() - 1) to col] = unesc(result)
         }
     }
@@ -118,36 +121,53 @@ fun SheetScreen(file: File, online: Boolean, onBack: () -> Unit) {
         }.onFailure { fail() }
     }
     val side = rememberScrollState()
-    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(8.dp)) {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-            TextButton({ leave() }) { Text(tr("Simpan & kembali", "Save & back")) }
-            TextButton({ export.launch(file.name) }, enabled = online) { Text(tr("Simpan ke HP", "Save to phone")) }
-            TextButton({ if (trash(context, file)) onBack() }, enabled = online) { Text(tr("Hapus", "Delete")) }
+    val colors = paper()
+    // Lebar kolom mengikuti isi terpanjang, dihitung saat dibuka
+    val widths = remember(cols) {
+        List(cols) { c ->
+            val longest = cells.entries.filter { it.key.second == c }.maxOfOrNull { it.value.length } ?: 0
+            (longest * 9 + 24).coerceIn(72, 240).dp
         }
+    }
+    val editable = online && original != null
+    @Composable
+    fun line(r: Int) {
         Row {
-            if (online && original(context, file).exists()) TextButton({ revert(context, file); onBack() }) { Text(tr("Kembalikan asli", "Revert")) }
-            TextButton({ rows += 10 }) { Text(tr("+ Baris", "+ Rows")) }
-            TextButton({ cols++ }) { Text(tr("+ Kolom", "+ Column")) }
-        }
-        Row(Modifier.horizontalScroll(side)) {
-            Spacer(Modifier.width(40.dp))
-            repeat(cols) { Text(column(it), Modifier.width(110.dp).padding(4.dp)) }
-        }
-        LazyColumn(Modifier.weight(1f)) {
-            items(rows) { r ->
-                Row(Modifier.horizontalScroll(side)) {
-                    Text("${r + 1}", Modifier.width(40.dp).padding(vertical = 10.dp))
-                    repeat(cols) { c ->
-                        BasicTextField(
-                            cells[r to c].orEmpty(), { cells[r to c] = it; changed = true },
-                            Modifier.width(110.dp).height(44.dp).border(0.5.dp, MaterialTheme.colorScheme.outline).padding(8.dp),
-                            readOnly = !online || original == null, singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary)
-                        )
-                    }
+            Text("${r + 1}", Modifier.width(40.dp).height(44.dp).background(colors.head).border(0.5.dp, colors.line).padding(10.dp), color = colors.ink)
+            Row(Modifier.horizontalScroll(side)) {
+                repeat(cols) { c ->
+                    BasicTextField(
+                        cells[r to c].orEmpty(), { cells[r to c] = it; changed = true },
+                        Modifier.width(widths[c]).height(44.dp).background(if (r == 0) colors.head else colors.sheet)
+                            .border(0.5.dp, colors.line).padding(8.dp),
+                        readOnly = !editable, singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.ink,
+                            fontWeight = if (r == 0) FontWeight.Bold else FontWeight.Medium),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary)
+                    )
                 }
             }
+        }
+    }
+    Column(Modifier.fillMaxSize().background(colors.back).safeDrawingPadding().imePadding().padding(horizontal = 8.dp)) {
+        CompositionLocalProvider(LocalContentColor provides colors.ink) {
+            DocBar(file.name, { leave() }, online, original(context, file).exists(), { export.launch(file.name) },
+                { if (trash(context, file)) onBack() }, { revert(context, file); onBack() })
+        }
+        // Huruf kolom dan baris pertama tetap diam
+        Row {
+            Spacer(Modifier.width(40.dp))
+            Row(Modifier.horizontalScroll(side)) {
+                repeat(cols) { Text(column(it), Modifier.width(widths[it]).background(colors.head).border(0.5.dp, colors.line).padding(6.dp), color = colors.ink) }
+            }
+        }
+        line(0)
+        LazyColumn(Modifier.weight(1f)) {
+            items(rows - 1) { line(it + 1) }
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
+            TextButton({ rows += 10 }, enabled = editable) { Text(tr("+ Baris", "+ Rows")) }
+            TextButton({ cols++ }, enabled = editable) { Text(tr("+ Kolom", "+ Column")) }
         }
     }
 }

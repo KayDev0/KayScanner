@@ -208,7 +208,8 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
         }
         return
     }
-    Scaffold { padding ->
+    val colors = paper()
+    Scaffold(containerColor = colors.back, contentColor = colors.ink) { padding ->
         Column(Modifier.padding(padding).padding(16.dp).fillMaxSize(), Arrangement.spacedBy(8.dp)) {
             Text(file.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
             TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
