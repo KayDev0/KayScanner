@@ -38,6 +38,7 @@ object Prefs {
     var mode by mutableIntStateOf(0)
     var lock by mutableStateOf(false)
     var lang by mutableIntStateOf(0)
+    var page = 0
     var tab by mutableIntStateOf(0)
     var welcomed by mutableStateOf(false)
     private fun store(c: Context) = c.getSharedPreferences("prefs", Context.MODE_PRIVATE)
@@ -137,7 +138,7 @@ class MainActivity : FragmentActivity() {
                             "home" -> HomeScreen(online, onOpen = { route = it.path }, onAbout = { route = "about" }) { route = "sign" }
                             else -> {
                                 val file = File(target)
-                                if (file.extension.lowercase() == "pdf") ViewerScreen(file, online) { route = "home" }
+                                if (file.extension.lowercase() == "pdf") ViewerScreen(file, online, onOpen = { route = it.path }) { route = "home" }
                                 else EditorScreen(file, online) { route = "home" }
                             }
                         }

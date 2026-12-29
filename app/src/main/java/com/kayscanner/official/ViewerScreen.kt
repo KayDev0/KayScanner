@@ -31,10 +31,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun ViewerScreen(file: File, online: Boolean, onBack: () -> Unit) {
+fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var index by rememberSaveable(file.path) { mutableIntStateOf(0) }
+    var index by rememberSaveable(file.path) { mutableIntStateOf(Prefs.page.also { Prefs.page = 0 }) }
+    var placing by remember { mutableStateOf<Bitmap?>(null) }
     var busy by remember { mutableStateOf(false) }
     val shown by produceState<Pair<Bitmap, Int>?>(null, file, index) {
         value = withContext(Dispatchers.IO) { runCatching { render(file, index) }.getOrNull() }
@@ -42,17 +43,18 @@ fun ViewerScreen(file: File, online: Boolean, onBack: () -> Unit) {
     fun toast(id: Int) = Toast.makeText(context, id, Toast.LENGTH_SHORT).show()
     var ask by remember { mutableStateOf<String?>(null) }
     var input by remember { mutableStateOf("") }
-    val saved = tr("Selesai. Salinan ada di Beranda.", "Done. The copy is on Home.")
+    val saved = tr("Selesai. Ini salinan hasilnya.", "Done. This is the new copy.")
     val failed = tr("Gagal", "Failed")
     val noSign = tr("Buat tanda tangan dulu", "Create a signature first")
     fun message(value: String) = Toast.makeText(context, value, Toast.LENGTH_SHORT).show()
-    fun work(success: String = saved, block: () -> Unit) {
+    fun work(success: String = saved, block: () -> Any?) {
         busy = true
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching(block) }
             message(if (result.isSuccess) success else failed)
             if (result.isSuccess) notifyDone(context, success)
             busy = false
+            (result.getOrNull() as? File)?.let(onOpen)
         }
     }
     val savedFile = tr("Tersimpan", "Saved")
@@ -117,7 +119,7 @@ fun ViewerScreen(file: File, online: Boolean, onBack: () -> Unit) {
                     ask = null
                     when (kind) {
                         "wm" -> work { watermark(context, file, value) }
-                        "lock" -> work { protect(context, file, value) }
+                        "lock" -> work { protect(context, file, value); null }
                         "name" -> if (file.renameTo(newFile(context, value))) onBack() else message(failed)
                         else -> if (trash(context, file)) onBack() else message(failed)
                     }
@@ -140,8 +142,19 @@ fun ViewerScreen(file: File, online: Boolean, onBack: () -> Unit) {
             .addOnCompleteListener { busy = false; recognizer.close() }
     }
     text?.let { TextDialog(it) { text = null } }
+    val signing = placing
+    val current = shown
+    if (signing != null && current != null) {
+        PlaceSignature(current.first, signing, { placing = null }) { fx, fy, scale ->
+            placing = null
+            Prefs.page = index
+            work { signPdf(context, file, index, signing, fx, fy, scale) }
+        }
+        return
+    }
     Scaffold { padding ->
         Column(Modifier.padding(padding).padding(16.dp).fillMaxSize(), Arrangement.spacedBy(8.dp)) {
+            Text(file.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
             TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 shown?.let { Image(it.first.asImageBitmap(), file.name, Modifier.fillMaxSize()) }
@@ -161,7 +174,7 @@ fun ViewerScreen(file: File, online: Boolean, onBack: () -> Unit) {
                 Tool(tr("Baca teks", "Read text"), page) { shown?.let { read(it.first) } },
                 Tool(tr("Tanda tangani", "Sign"), page) {
                     val signature = runCatching { SignatureStore.load(context) }.getOrNull()
-                    if (signature == null) message(noSign) else work { signPdf(context, file, index, signature) }
+                    if (signature == null) message(noSign) else placing = signature
                 },
                 Tool(tr("Isi formulir", "Fill form"), page) { openForm() },
                 Tool("Watermark", page) { open("wm") },

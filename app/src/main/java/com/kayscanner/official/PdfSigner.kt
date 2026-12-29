@@ -84,11 +84,13 @@ fun merge(context: Context, files: List<File>) {
 }
 
 // Menyimpan hasil perubahan sebagai salinan, file asli tetap utuh.
-private fun edit(context: Context, source: File, suffix: String, change: (PDDocument) -> Unit) {
+private fun edit(context: Context, source: File, suffix: String, change: (PDDocument) -> Unit): File {
+    val target = newFile(context, "${source.nameWithoutExtension}_$suffix")
     PDDocument.load(source).use {
         change(it)
-        it.save(newFile(context, "${source.nameWithoutExtension}_$suffix"))
+        it.save(target)
     }
+    return target
 }
 
 fun rotate(context: Context, source: File, i: Int) = edit(context, source, "putar") {
@@ -98,13 +100,15 @@ fun rotate(context: Context, source: File, i: Int) = edit(context, source, "puta
 
 fun removePage(context: Context, source: File, i: Int) = edit(context, source, "hapus") { it.removePage(i) }
 
-fun extractPage(context: Context, source: File, i: Int) {
+fun extractPage(context: Context, source: File, i: Int): File {
+    val target = newFile(context, "${source.nameWithoutExtension}_hal${i + 1}")
     PDDocument.load(source).use { document ->
         PDDocument().use { out ->
             out.importPage(document.getPage(i))
-            out.save(newFile(context, "${source.nameWithoutExtension}_hal${i + 1}"))
+            out.save(target)
         }
     }
+    return target
 }
 
 fun protect(context: Context, source: File, password: String) = edit(context, source, "terkunci") {
@@ -114,7 +118,8 @@ fun protect(context: Context, source: File, password: String) = edit(context, so
 }
 
 // Halaman dijadikan gambar JPEG, jadi teks di dalamnya tidak bisa dipilih lagi.
-fun compress(context: Context, source: File) {
+fun compress(context: Context, source: File): File {
+    val target = newFile(context, "${source.nameWithoutExtension}_kompres")
     PDDocument().use { out ->
         val count = render(source, 0, 100).second
         for (i in 0 until count) {
@@ -125,12 +130,13 @@ fun compress(context: Context, source: File) {
             val image = JPEGFactory.createFromImage(out, bitmap, 0.6f)
             PDPageContentStream(out, page).use { it.drawImage(image, 0f, 0f, box.width, box.height) }
         }
-        out.save(newFile(context, "${source.nameWithoutExtension}_kompres"))
+        out.save(target)
     }
+    return target
 }
 
 // Menggambar mengikuti arah halaman yang terlihat, termasuk halaman yang diputar.
-private fun stamp(document: PDDocument, i: Int, bitmap: Bitmap, scale: Float, opacity: Float, center: Boolean) {
+private fun stamp(document: PDDocument, i: Int, bitmap: Bitmap, scale: Float, opacity: Float, fx: Float, fy: Float) {
     val page = document.getPage(i)
     val box = page.cropBox
     val rotation = (page.rotation + 360) % 360
@@ -154,18 +160,21 @@ private fun stamp(document: PDDocument, i: Int, bitmap: Bitmap, scale: Float, op
         val state = PDExtendedGraphicsState()
         state.nonStrokingAlphaConstant = opacity
         it.setGraphicsStateParameters(state)
-        it.drawImage(image, if (center) (w - width) / 2 else w - width - 36, if (center) (h - height) / 2 else 36f, width, height)
+        // fx dan fy: titik tengah, dihitung dari kiri atas halaman
+        val left = (w * fx - width / 2).coerceIn(0f, maxOf(0f, w - width))
+        val top = (h * fy - height / 2).coerceIn(0f, maxOf(0f, h - height))
+        it.drawImage(image, left, h - top - height, width, height)
     }
 }
 
-fun signPdf(context: Context, source: File, i: Int, signature: Bitmap) =
-    edit(context, source, "ttd") { stamp(it, i, signature, 0.3f, 1f, false) }
+fun signPdf(context: Context, source: File, i: Int, signature: Bitmap, fx: Float, fy: Float, scale: Float) =
+    edit(context, source, "ttd") { stamp(it, i, signature, scale, 1f, fx, fy) }
 
 fun watermark(context: Context, source: File, text: String) = edit(context, source, "wm") {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 120f; color = Color.RED }
     val bitmap = Bitmap.createBitmap(paint.measureText(text).toInt() + 20, 160, Bitmap.Config.ARGB_8888)
     Canvas(bitmap).drawText(text, 10f, 120f, paint)
-    for (i in 0 until it.numberOfPages) stamp(it, i, bitmap, 0.8f, 0.3f, true)
+    for (i in 0 until it.numberOfPages) stamp(it, i, bitmap, 0.8f, 0.3f, 0.5f, 0.5f)
 }
 
 // Hanya kolom teks dan kotak centang. Nilai centang: "1" atau kosong.

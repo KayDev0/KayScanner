@@ -10,7 +10,7 @@ android {
         applicationId = "com.kayscanner.official"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
+        versionCode = 7
         versionName = "0.2.0"
     }
     buildFeatures { compose = true }
