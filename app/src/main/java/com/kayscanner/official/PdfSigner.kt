@@ -18,10 +18,12 @@ import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
 import com.tom_roush.pdfbox.util.Matrix as PdfMatrix
 import java.io.File
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
 
 fun documents(context: Context): List<File> = context.filesDir.walkTopDown()
     .onEnter { it.name != "trash" }
-    .filter { it.isFile && it.extension.lowercase() in listOf("pdf", "txt", "docx") }
+    .filter { it.isFile && it.extension.lowercase() in listOf("pdf", "txt", "docx", "xlsx", "pptx", "csv", "md") }
     .sortedByDescending { it.lastModified() }.toList()
 
 fun newFile(context: Context, name: String, ext: String = "pdf"): File {
@@ -164,4 +166,25 @@ fun watermark(context: Context, source: File, text: String) = edit(context, sour
     val bitmap = Bitmap.createBitmap(paint.measureText(text).toInt() + 20, 160, Bitmap.Config.ARGB_8888)
     Canvas(bitmap).drawText(text, 10f, 120f, paint)
     for (i in 0 until it.numberOfPages) stamp(it, i, bitmap, 0.8f, 0.3f, true)
+}
+
+// Hanya kolom teks dan kotak centang. Nilai centang: "1" atau kosong.
+fun formFields(source: File): List<Pair<String, String>> = PDDocument.load(source).use { document ->
+    document.documentCatalog.acroForm?.fieldTree?.mapNotNull {
+        when (it) {
+            is PDTextField -> it.fullyQualifiedName to it.valueAsString
+            is PDCheckBox -> it.fullyQualifiedName to if (it.isChecked) "1" else ""
+            else -> null
+        }
+    }.orEmpty()
+}
+
+fun fillForm(context: Context, source: File, values: Map<String, String>) = edit(context, source, "isi") { document ->
+    val form = document.documentCatalog.acroForm!!
+    values.forEach { (name, value) ->
+        when (val field = form.getField(name)) {
+            is PDTextField -> field.setValue(value)
+            is PDCheckBox -> if (value == "1") field.check() else field.unCheck()
+        }
+    }
 }

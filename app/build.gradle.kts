@@ -10,7 +10,7 @@ android {
         applicationId = "com.kayscanner.official"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
+        versionCode = 6
         versionName = "0.2.0"
     }
     buildFeatures { compose = true }
@@ -21,6 +21,7 @@ android {
 }
 kotlin { jvmToolchain(17) }
 dependencies {
+    implementation("androidx.work:work-runtime-ktx:2.10.3")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.fragment:fragment:1.8.5")
     implementation("androidx.core:core:1.16.0")

@@ -24,6 +24,16 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import java.io.File
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -76,6 +86,7 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching(block) }
             toast(if (result.isSuccess) done else failed)
+            if (result.isSuccess) notifyDone(context, done)
             docs = documents(context)
             busy = false
         }
@@ -128,16 +139,21 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
         )
     }
     val ready = online && !busy
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by Prefs::tab
     var query by rememberSaveable { mutableStateOf("") }
     val pickFirst = tr("Pilih dokumen, lalu ketuk Baca teks", "Pick a document, then tap Read text")
-    val importPdfTool = Tool(tr("Impor", "Import"), ready) { pickPdf.launch(arrayOf("application/pdf", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")) }
+    val importPdfTool = Tool(tr("Impor", "Import"), ready) { pickPdf.launch(arrayOf("application/pdf", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation", "text/csv", "text/markdown", "text/comma-separated-values")) }
     val imageTool = Tool(tr("Gambar ke PDF", "Image to PDF"), ready) { pickImages.launch(arrayOf("image/*")) }
     val signTool = Tool(tr("TTD", "Sign"), ready, onSign)
     var creating by remember { mutableStateOf(false) }
     var folder by remember { mutableStateOf<File?>(null) }
     var adding by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf<File?>(null) }
+    var onlyFavorite by remember { mutableStateOf(false) }
+    var tagText by remember { mutableStateOf("") }
+    var favorite by remember { mutableStateOf(false) }
     var folderName by remember { mutableStateOf("") }
     val newTool = Tool(tr("Buat Baru", "New"), ready) { creating = true }
     if (creating) AlertDialog(
@@ -169,9 +185,12 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
     moving?.let { file ->
         AlertDialog(
             onDismissRequest = { moving = null }, confirmButton = {},
-            title = { Text(tr("Pindah ke", "Move to")) },
+            title = { Text(file.name) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
+                    FilterChip(favorite, { favorite = !favorite; meta(context).edit().putBoolean("fav:${file.name}", favorite).apply() }, { Text(tr("Favorit", "Favorite")) })
+                    OutlinedTextField(tagText, { tagText = it; meta(context).edit().putString("tag:${file.name}", it).apply() }, label = { Text("Tag") })
+                    Text(tr("Pindah ke", "Move to"))
                     (listOf(context.filesDir) + folders(context)).forEach { dir ->
                         TextButton({
                             if (dir != file.parentFile) file.renameTo(free(dir, file.nameWithoutExtension, file.extension))
@@ -188,19 +207,23 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
             verticalAlignment = Alignment.CenterVertically
         ) {
             @Composable
-            fun RowScope.item(i: Int, label: String) {
-                TextButton(onClick = { tab = i }, contentPadding = PaddingValues(0.dp), modifier = Modifier.weight(1f)) {
-                    Text(label, fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal)
+            fun RowScope.item(i: Int, icon: Int, label: String) {
+                val color by animateColorAsState(
+                    if (tab == i) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), label = "nav")
+                Column(Modifier.weight(1f).height(56.dp).clickable { tab = i }, Arrangement.Center, Alignment.CenterHorizontally) {
+                    Icon(painterResource(icon), null, tint = color)
+                    Text(label, color = color, style = MaterialTheme.typography.labelSmall)
                 }
             }
-            item(0, tr("Beranda", "Home"))
-            item(1, "File")
-            Button(
-                onClick = ::scan, enabled = ready, shape = CircleShape,
-                contentPadding = PaddingValues(0.dp), modifier = Modifier.size(72.dp)
-            ) { Text(tr("Pindai", "Scan")) }
-            item(2, tr("Alat", "Tools"))
-            item(3, tr("Profil", "Profile"))
+            item(0, R.drawable.ic_home, tr("Beranda", "Home"))
+            item(1, R.drawable.ic_file, "File")
+            FloatingActionButton(
+                onClick = { if (ready) scan() }, shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(64.dp).alpha(if (ready) 1f else 0.4f)
+            ) { Icon(painterResource(R.drawable.ic_scan), tr("Pindai", "Scan"), Modifier.size(32.dp)) }
+            item(2, R.drawable.ic_tools, tr("Alat", "Tools"))
+            item(3, R.drawable.ic_person, tr("Profil", "Profile"))
         }
     }) { padding ->
         Column(Modifier.padding(padding).padding(horizontal = 20.dp, vertical = 12.dp), Arrangement.spacedBy(14.dp)) {
@@ -210,17 +233,27 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
             if (tab < 2) OutlinedTextField(
                 query, { query = it }, Modifier.fillMaxWidth().glass(), singleLine = true,
                 shape = RoundedCornerShape(20.dp),
+                leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
                 placeholder = { Text(tr("Cari nama dokumen", "Search file name")) }
             )
             if (tab == 0) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(importPdfTool, Tool("OCR", ready) { tab = 1; toast(pickFirst) }, signTool, newTool).forEach {
-                        Box(
-                            Modifier.weight(1f).height(72.dp).glass().clickable(enabled = it.enabled, onClick = it.run),
-                            contentAlignment = Alignment.Center
+                    listOf(
+                        R.drawable.ic_imp to importPdfTool,
+                        R.drawable.ic_ocr to Tool("OCR", ready) { tab = 1; toast(pickFirst) },
+                        R.drawable.ic_sign to signTool,
+                        R.drawable.ic_add to newTool
+                    ).forEach { (icon, tool) ->
+                        val touch = remember { MutableInteractionSource() }
+                        val pressed by touch.collectIsPressedAsState()
+                        val zoom by animateFloatAsState(if (pressed) 0.92f else 1f, label = "press")
+                        Column(
+                            Modifier.weight(1f).height(88.dp).scale(zoom).glass().alpha(if (tool.enabled) 1f else 0.4f)
+                                .clickable(touch, null, tool.enabled, onClick = tool.run),
+                            Arrangement.spacedBy(8.dp, Alignment.CenterVertically), Alignment.CenterHorizontally
                         ) {
-                            Text(it.label, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.alpha(if (it.enabled) 1f else 0.4f))
+                            Icon(painterResource(icon), null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                            Text(tool.label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
                     }
                 }
@@ -229,12 +262,14 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
             if (tab == 1) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
                 FilterChip(folder == null, { folder = null }, { Text(tr("Semua", "All")) })
                 folders(context).forEach { dir -> FilterChip(folder == dir, { folder = dir }, { Text(dir.name) }) }
+                FilterChip(onlyFavorite, { onlyFavorite = !onlyFavorite }, { Text(tr("Favorit", "Favorite")) })
                 AssistChip({ adding = true }, { Text("+ Folder") })
             }
             if (tab < 2) {
                 val shown = docs.filter {
                     (tab == 0 || folder == null || it.parentFile == folder) &&
-                        (it.name.contains(query, ignoreCase = true) || (query.length > 2 && it.extension != "pdf" &&
+                        (tab == 0 || !onlyFavorite || isFavorite(context, it)) &&
+                        (it.name.contains(query, ignoreCase = true) || tags(context, it).contains(query, ignoreCase = true) || (query.length > 2 && it.extension != "pdf" &&
                             runCatching { readText(it).contains(query, ignoreCase = true) }.getOrDefault(false)))
                 }
                 if (shown.isEmpty()) Text(tr("Belum ada dokumen", "No documents yet"))
@@ -248,8 +283,12 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
                                 Text(file.extension.uppercase(), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
                                     style = MaterialTheme.typography.labelSmall)
                             }
-                            Text(file.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                            if (tab == 1) TextButton({ moving = file }) { Text(tr("Pindah", "Move")) }
+                            Column(Modifier.weight(1f)) {
+                                Text(file.name, fontWeight = FontWeight.SemiBold)
+                                val info = listOf(if (isFavorite(context, file)) tr("Favorit", "Favorite") else "", tags(context, file)).filter { it.isNotBlank() }
+                                if (info.isNotEmpty()) Text(info.joinToString(" · "), style = MaterialTheme.typography.labelSmall)
+                            }
+                            if (tab == 1) TextButton({ tagText = tags(context, file); favorite = isFavorite(context, file); moving = file }) { Text(tr("Atur", "Edit")) }
                         }
                     }
                 }
@@ -266,6 +305,14 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
 }
 
 @Composable
-fun Modifier.glass(): Modifier = this
-    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f), MaterialTheme.shapes.large)
-    .border(if (Prefs.concept == 2) 2.dp else 1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
+fun Modifier.glass(): Modifier = if (Prefs.concept == 2) {
+    val shadow = MaterialTheme.colorScheme.onSurface
+    val fill = MaterialTheme.colorScheme.surface
+    val shape = MaterialTheme.shapes.large
+    drawBehind { drawRoundRect(shadow, Offset(4.dp.toPx(), 4.dp.toPx()), size, CornerRadius(14.dp.toPx())) }
+        .background(fill, shape).border(2.dp, shadow, shape)
+} else this
+    .background(
+        Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surface.copy(alpha = 0.95f), MaterialTheme.colorScheme.surface.copy(alpha = 0.6f))),
+        MaterialTheme.shapes.large)
+    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)

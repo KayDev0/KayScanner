@@ -22,6 +22,8 @@ Aplikasi Android untuk memindai, membaca teks, dan menandatangani dokumen. Grati
 - **Editor TXT dan DOCX** (teks polos) dan template
 - Folder, pencarian, sampah 30 hari, cadangan ZIP
 - Kunci sidik jari atau PIN, tiga konsep tema
+- Pilihan bahasa, favorit, tag, pengingat cadangan dan Sampah
+- Isi formulir PDF, lihat teks XLSX dan PPTX
 - **Halaman Tentang**
 
 ## Rencana berikutnya

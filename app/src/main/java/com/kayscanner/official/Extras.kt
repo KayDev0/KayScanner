@@ -55,7 +55,10 @@ fun SettingsPanel(onAbout: () -> Unit) {
     val no = tr("Gagal", "Failed")
     fun report(r: Result<Any?>) = Toast.makeText(context, if (r.isSuccess) ok else no, Toast.LENGTH_SHORT).show()
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        if (uri != null) report(runCatching { backup(context, context.contentResolver.openOutputStream(uri)!!) })
+        if (uri != null) report(runCatching {
+            backup(context, context.contentResolver.openOutputStream(uri)!!)
+            meta(context).edit().putLong("backup", System.currentTimeMillis()).apply()
+        })
     }
     val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) report(runCatching { restore(context, context.contentResolver.openInputStream(uri)!!) })
@@ -65,6 +68,8 @@ fun SettingsPanel(onAbout: () -> Unit) {
             labels.forEachIndexed { i, label -> FilterChip(selected == i, { pick(i) }, { Text(label) }) }
         }
     }
+    Text(tr("Bahasa", "Language"))
+    choices(listOf(tr("Sistem", "System"), "Indonesia", "English"), Prefs.lang) { Prefs.language(context as android.app.Activity, it) }
     Text(tr("Tema", "Theme"))
     choices(listOf("Aurora Glass", "Paper Clean", "Neo Pop"), Prefs.concept) { Prefs.set(context, concept = it) }
     choices(listOf(tr("Sistem", "System"), tr("Terang", "Light"), tr("Gelap", "Dark")), Prefs.mode) { Prefs.set(context, mode = it) }
@@ -75,6 +80,10 @@ fun SettingsPanel(onAbout: () -> Unit) {
     OutlinedButton({ save.launch("KayScanner-cadangan.zip") }, Modifier.fillMaxWidth()) { Text(tr("Cadangkan ke ZIP", "Back up to ZIP")) }
     OutlinedButton({ load.launch(arrayOf("application/zip")) }, Modifier.fillMaxWidth()) { Text(tr("Pulihkan dari ZIP", "Restore ZIP")) }
     OutlinedButton({ binned = trashDir(context).listFiles()?.toList().orEmpty(); showTrash = true }, Modifier.fillMaxWidth()) { Text(tr("Sampah (30 hari)", "Trash (30 days)")) }
+    TextButton({
+        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
+    }) { Text(tr("Atur notifikasi", "Notification settings")) }
     TextButton(onAbout) { Text(tr("Tentang dan kontak developer", "About and developer contact")) }
     if (showTrash) AlertDialog(
         onDismissRequest = { showTrash = false },

@@ -16,6 +16,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import java.io.File
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import android.content.ClipData
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -49,6 +51,7 @@ fun ViewerScreen(file: File, online: Boolean, onBack: () -> Unit) {
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching(block) }
             message(if (result.isSuccess) success else failed)
+            if (result.isSuccess) notifyDone(context, success)
             busy = false
         }
     }
@@ -64,6 +67,37 @@ fun ViewerScreen(file: File, online: Boolean, onBack: () -> Unit) {
             .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         send.clipData = ClipData.newRawUri(null, uri)
         context.startActivity(Intent.createChooser(send, null))
+    }
+    var form by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
+    val noForm = tr("PDF ini tidak punya kolom isian", "This PDF has no form fields")
+    fun openForm() {
+        scope.launch {
+            val found = withContext(Dispatchers.IO) { runCatching { formFields(file) }.getOrNull() }
+            if (found.isNullOrEmpty()) message(noForm) else form = found
+        }
+    }
+    form?.let { fields ->
+        val values = remember(fields) { mutableStateMapOf(*fields.toTypedArray()) }
+        val boxes = remember(fields) { fields.map { it.first }.toSet() }
+        AlertDialog(
+            onDismissRequest = { form = null },
+            title = { Text(tr("Isi formulir", "Fill form")) },
+            text = {
+                Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+                    boxes.forEach { name ->
+                        OutlinedTextField(values[name].orEmpty(), { values[name] = it }, label = { Text(name) })
+                    }
+                    Text(tr("Untuk kotak centang, isi 1 untuk mencentang.", "For checkboxes, enter 1 to tick."))
+                }
+            },
+            confirmButton = {
+                TextButton({
+                    val filled = values.toMap().filter { (name, value) -> value != fields.first { it.first == name }.second }
+                    form = null
+                    work { fillForm(context, file, filled) }
+                }) { Text("OK") }
+            }
+        )
     }
     ask?.let { kind ->
         AlertDialog(
@@ -129,6 +163,7 @@ fun ViewerScreen(file: File, online: Boolean, onBack: () -> Unit) {
                     val signature = runCatching { SignatureStore.load(context) }.getOrNull()
                     if (signature == null) message(noSign) else work { signPdf(context, file, index, signature) }
                 },
+                Tool(tr("Isi formulir", "Fill form"), page) { openForm() },
                 Tool("Watermark", page) { open("wm") },
                 Tool(tr("Putar halaman", "Rotate page"), page) { work { rotate(context, file, index) } },
                 Tool(tr("Ambil halaman", "Extract page"), page) { work { extractPage(context, file, index) } },

@@ -18,6 +18,7 @@ import androidx.activity.compose.BackHandler
 private fun xml(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 fun readText(f: File): String {
+    if (f.extension.lowercase() in listOf("xlsx", "pptx")) return officeText(f)
     if (f.extension.lowercase() != "docx") return f.readText()
     val body = ZipFile(f).use { z -> z.getInputStream(z.getEntry("word/document.xml")).reader().readText() }
     val token = Regex("<w:t(?: [^>]*)?>([^<]*)</w:t>|<w:tab/>|<w:br/>|</w:p>|<w:p/>")
@@ -53,11 +54,12 @@ val templates = listOf(
 fun EditorScreen(file: File, online: Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
     val docx = file.extension.lowercase() == "docx"
+    val viewOnly = file.extension.lowercase() in listOf("xlsx", "pptx")
     val original = remember { runCatching { readText(file) }.getOrNull() }
     var text by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(original.orEmpty()) }
     val failed = tr("Gagal menyimpan", "Could not save")
     fun persist(): Boolean = runCatching {
-        if (original != null && text != original) {
+        if (!viewOnly && original != null && text != original) {
             if (!docx) file.writeText(text) else {
                 // DOCX dari luar disimpan sebagai salinan agar format aslinya tidak hilang
                 val ours = ZipFile(file).use { it.size() == 3 }
@@ -72,7 +74,8 @@ fun EditorScreen(file: File, online: Boolean, onBack: () -> Unit) {
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) runCatching {
             context.contentResolver.openOutputStream(uri)!!.use { out ->
-                if (docx) {
+                if (viewOnly) file.inputStream().use { it.copyTo(out) }
+                else if (docx) {
                     val temp = File(context.cacheDir, "export.docx"); writeDocx(temp, text)
                     temp.inputStream().use { it.copyTo(out) }
                 } else out.write(text.toByteArray())
@@ -86,7 +89,10 @@ fun EditorScreen(file: File, online: Boolean, onBack: () -> Unit) {
                 TextButton({ export.launch(file.name) }, enabled = online) { Text(tr("Simpan ke HP", "Save to phone")) }
                 TextButton({ if (trash(context, file)) onBack() }, enabled = online) { Text(tr("Hapus", "Delete")) }
             }
-            OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().weight(1f), readOnly = !online || original == null)
+            Text(file.name, style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().weight(1f), shape = MaterialTheme.shapes.large,
+                textStyle = if (docx) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), readOnly = viewOnly || !online || original == null)
         }
     }
 }

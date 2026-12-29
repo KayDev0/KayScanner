@@ -17,6 +17,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.activity.SystemBarStyle
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -28,9 +37,16 @@ object Prefs {
     var concept by mutableIntStateOf(0)
     var mode by mutableIntStateOf(0)
     var lock by mutableStateOf(false)
+    var lang by mutableIntStateOf(0)
+    var tab by mutableIntStateOf(0)
+    var welcomed by mutableStateOf(false)
     private fun store(c: Context) = c.getSharedPreferences("prefs", Context.MODE_PRIVATE)
     fun load(c: Context) = store(c).let {
-        concept = it.getInt("concept", 0); mode = it.getInt("mode", 0); lock = it.getBoolean("lock", false)
+        concept = it.getInt("concept", 0); mode = it.getInt("mode", 0); lock = it.getBoolean("lock", false); welcomed = it.getBoolean("welcomed", false); lang = it.getInt("lang", 0)
+    }
+    fun welcome(c: Context) { welcomed = true; store(c).edit().putBoolean("welcomed", true).apply() }
+    fun language(activity: android.app.Activity, value: Int) {
+        lang = value; store(activity).edit().putInt("lang", value).apply(); activity.recreate()
     }
     fun set(c: Context, concept: Int = this.concept, mode: Int = this.mode, lock: Boolean = this.lock) {
         this.concept = concept; this.mode = mode; this.lock = lock
@@ -51,6 +67,14 @@ class MainActivity : FragmentActivity() {
     private var locked by mutableStateOf(false)
     private var stoppedAt = 0L
 
+    override fun attachBaseContext(base: Context) {
+        val lang = base.getSharedPreferences("prefs", Context.MODE_PRIVATE).getInt("lang", 0)
+        if (lang == 0) return super.attachBaseContext(base)
+        val config = android.content.res.Configuration(base.resources.configuration)
+        config.setLocale(java.util.Locale(if (lang == 1) "id" else "en"))
+        super.attachBaseContext(base.createConfigurationContext(config))
+    }
+
     override fun onStop() { super.onStop(); stoppedAt = SystemClock.elapsedRealtime() }
     override fun onStart() {
         super.onStart()
@@ -64,6 +88,7 @@ class MainActivity : FragmentActivity() {
         Prefs.load(this)
         locked = Prefs.lock
         purgeTrash(this)
+        scheduleReminder(this)
         setContent {
             val dark = Prefs.mode == 2 || (Prefs.mode == 0 && isSystemInDarkTheme())
             // latar, kartu, utama, teks
@@ -79,21 +104,44 @@ class MainActivity : FragmentActivity() {
                 secondaryContainer = card, onSecondaryContainer = ink,
                 outlineVariant = when (Prefs.concept) { 2 -> ink; 1 -> ink.copy(alpha = 0.15f); else -> Color.White.copy(alpha = 0.35f) }
             )
+            LaunchedEffect(dark) {
+                val clear = android.graphics.Color.TRANSPARENT
+                val bars = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
+                enableEdgeToEdge(bars, bars)
+            }
             val round = listOf(20, 8, 14)[Prefs.concept].dp
             val end = if (Prefs.concept == 0) (if (dark) Color(0xFF10233A) else Color(0xFFE0F5F4)) else back
             MaterialTheme(colorScheme = colors, shapes = Shapes(medium = RoundedCornerShape(round), large = RoundedCornerShape(round))) {
                 Box(Modifier.fillMaxSize().background(back).background(Brush.linearGradient(listOf(back, back, end)))) {
-                    var signing by rememberSaveable { mutableStateOf(false) }
-                    var about by rememberSaveable { mutableStateOf(false) }
-                    var open by rememberSaveable { mutableStateOf<String?>(null) }
+                    Canvas(Modifier.fillMaxSize()) {
+                        listOf(primary to Offset(size.width, 0f), Color(0xFF00B8A9) to Offset(0f, size.height * 0.65f)).forEach { (color, at) ->
+                            if (Prefs.concept == 0) drawCircle(
+                                Brush.radialGradient(listOf(color.copy(alpha = 0.3f), Color.Transparent), at, size.width),
+                                size.width, at
+                            )
+                        }
+                    }
+                    var splash by rememberSaveable { mutableStateOf(true) }
+                    var route by rememberSaveable { mutableStateOf("home") }
                     val online by rememberOnline()
-                    BackHandler(signing || about || open != null) { signing = false; about = false; open = null }
-                    val file = open?.let { File(it) }
-                    if (about) AboutScreen { about = false }
-                    else if (signing) SignatureScreen(online) { signing = false }
-                    else if (file == null) HomeScreen(online, onOpen = { open = it.path }, onAbout = { about = true }) { signing = true }
-                    else if (file.extension.lowercase() == "pdf") ViewerScreen(file, online) { open = null }
-                    else EditorScreen(file, online) { open = null }
+                    BackHandler(route != "home") { route = "home" }
+                    val screen = if (splash) "splash" else if (!Prefs.welcomed) "welcome" else route
+                    AnimatedContent(screen, transitionSpec = {
+                        (fadeIn(tween(250)) + slideInVertically(tween(300)) { it / 12 }) togetherWith fadeOut(tween(150))
+                    }, label = "screen") { target ->
+                        when (target) {
+                            "splash" -> Splash { splash = false }
+                            "welcome" -> Onboarding { Prefs.welcome(this@MainActivity) }
+                            "about" -> AboutScreen { route = "home" }
+                            "sign" -> SignatureScreen(online) { route = "home" }
+                            "home" -> HomeScreen(online, onOpen = { route = it.path }, onAbout = { route = "about" }) { route = "sign" }
+                            else -> {
+                                val file = File(target)
+                                if (file.extension.lowercase() == "pdf") ViewerScreen(file, online) { route = "home" }
+                                else EditorScreen(file, online) { route = "home" }
+                            }
+                        }
+                    }
                     // Lapisan kunci di atas konten, supaya hasil pemilih file tidak hilang
                     if (locked) Surface(Modifier.fillMaxSize(), color = back) {
                         Box(contentAlignment = Alignment.Center) {
