@@ -139,6 +139,7 @@ class MainActivity : FragmentActivity() {
                             else -> {
                                 val file = File(target)
                                 if (file.extension.lowercase() == "pdf") ViewerScreen(file, online, onOpen = { route = it.path }) { route = "home" }
+                                else if (file.extension.lowercase() in listOf("xlsx", "csv")) SheetScreen(file, online) { route = "home" }
                                 else EditorScreen(file, online) { route = "home" }
                             }
                         }

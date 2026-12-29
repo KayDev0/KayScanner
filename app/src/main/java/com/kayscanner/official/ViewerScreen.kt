@@ -16,6 +16,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import java.io.File
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import android.content.ClipData
@@ -118,8 +120,7 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                     val value = input.trim()
                     ask = null
                     when (kind) {
-                        "wm" -> work { watermark(context, file, value) }
-                        "lock" -> work { protect(context, file, value); null }
+                                                "lock" -> work { protect(context, file, value); null }
                         "name" -> if (file.renameTo(newFile(context, value))) onBack() else message(failed)
                         else -> if (trash(context, file)) onBack() else message(failed)
                     }
@@ -142,6 +143,52 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
             .addOnCompleteListener { busy = false; recognizer.close() }
     }
     text?.let { TextDialog(it) { text = null } }
+    var drawing by remember { mutableStateOf(false) }
+    var levels by remember { mutableStateOf(false) }
+    val images = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) work(savedFile) { toImages(context, file, uri) }
+    }
+    if (levels) AlertDialog(
+        onDismissRequest = { levels = false }, confirmButton = {},
+        title = { Text(tr("Tingkat kompres", "Compression level")) },
+        text = {
+            Column {
+                listOf(Triple(tr("Rendah", "Low"), 1400, 0.8f), Triple(tr("Sedang", "Medium"), 1000, 0.6f), Triple(tr("Tinggi", "High"), 750, 0.4f))
+                    .forEach { (label, width, quality) ->
+                        TextButton({ levels = false; work { compress(context, file, width, quality) } }) { Text(label) }
+                    }
+            }
+        }
+    )
+    var night by rememberSaveable { mutableStateOf(false) }
+    var marking by remember { mutableStateOf(false) }
+    var marks by remember(file) { mutableStateOf(meta(context).getStringSet("bm:${file.name}", emptySet()).orEmpty().toSet()) }
+    var showMarks by remember { mutableStateOf(false) }
+    if (marking) WatermarkDialog({ marking = false }) { m ->
+        marking = false
+        work { watermark(context, file, m.bitmap, m.fx, m.fy, m.scale, m.opacity, m.angle, m.tiled) }
+    }
+    if (showMarks) AlertDialog(
+        onDismissRequest = { showMarks = false }, confirmButton = {},
+        title = { Text("Bookmark") },
+        text = {
+            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                if (marks.isEmpty()) Text(tr("Belum ada bookmark", "No bookmarks"))
+                marks.map { it.toInt() }.sorted().forEach { page ->
+                    TextButton({ index = page.coerceAtMost((shown?.second ?: 1) - 1); showMarks = false }) { Text(tr("Halaman ", "Page ") + (page + 1)) }
+                }
+            }
+        }
+    )
+    val canvasPage = shown
+    if (drawing && canvasPage != null) {
+        Annotate(canvasPage.first, { drawing = false }) { overlay ->
+            drawing = false
+            Prefs.page = index
+            work { annotate(context, file, index, overlay) }
+        }
+        return
+    }
     val signing = placing
     val current = shown
     if (signing != null && current != null) {
@@ -157,7 +204,10 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
             Text(file.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
             TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                shown?.let { Image(it.first.asImageBitmap(), file.name, Modifier.fillMaxSize()) }
+                shown?.let {
+                    Image(it.first.asImageBitmap(), file.name, Modifier.fillMaxSize(), colorFilter = if (night) ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+                        -1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f))) else null)
+                }
                     ?: Text(tr("Memuat... File bersandi tidak bisa ditampilkan.", "Loading... Locked files cannot be shown."))
             }
             val count = shown?.second ?: 0
@@ -165,6 +215,14 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                 TextButton(onClick = { index-- }, enabled = index > 0) { Text(stringResource(R.string.previous)) }
                 Text("${index + 1} / $count")
                 TextButton(onClick = { index++ }, enabled = index < count - 1) { Text(stringResource(R.string.next)) }
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                TextButton({
+                    marks = if ("$index" in marks) marks - "$index" else marks + "$index"
+                    meta(context).edit().putStringSet("bm:${file.name}", marks).apply()
+                }) { Text(if ("$index" in marks) tr("Hapus tanda", "Unmark") else tr("Tandai", "Bookmark")) }
+                TextButton({ showMarks = true }) { Text("Bookmark (${marks.size})") }
+                TextButton({ night = !night }) { Text(if (night) tr("Mode terang", "Light") else tr("Mode malam", "Night")) }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             val any = online && !busy
@@ -177,11 +235,17 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                     if (signature == null) message(noSign) else placing = signature
                 },
                 Tool(tr("Isi formulir", "Fill form"), page) { openForm() },
-                Tool("Watermark", page) { open("wm") },
+                Tool("Watermark", page) { marking = true },
+                Tool(tr("Bisa dicari", "Searchable"), page) { work { makeSearchable(context, file) } },
                 Tool(tr("Putar halaman", "Rotate page"), page) { work { rotate(context, file, index) } },
                 Tool(tr("Ambil halaman", "Extract page"), page) { work { extractPage(context, file, index) } },
                 Tool(tr("Hapus halaman", "Delete page"), page && count > 1) { work { removePage(context, file, index) } },
-                Tool(tr("Kompres", "Compress"), page) { work { compress(context, file) } },
+                Tool(tr("Kompres", "Compress"), page) { levels = true },
+                Tool(tr("Coret dan teks", "Draw and text"), page) { drawing = true },
+                Tool(tr("Geser ke depan", "Move earlier"), page && index > 0) { Prefs.page = index - 1; work { movePage(context, file, index, index - 1) } },
+                Tool(tr("Geser ke belakang", "Move later"), page && index < count - 1) { Prefs.page = index + 1; work { movePage(context, file, index, index + 1) } },
+                Tool(tr("Pisah semua", "Split all"), page && count > 1) { work(savedFile) { splitAll(context, file) } },
+                Tool(tr("Jadi JPG", "To JPG"), page) { images.launch(null) },
                 Tool(tr("Kunci sandi", "Lock"), page) { open("lock") },
                 Tool(tr("Bagikan", "Share"), any) { share() },
                 Tool(tr("Simpan ke HP", "Save to phone"), any) { export.launch(file.name) },

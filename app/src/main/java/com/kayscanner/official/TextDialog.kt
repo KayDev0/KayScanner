@@ -20,7 +20,17 @@ fun TextDialog(text: String, onClose: () -> Unit) {
         onDismissRequest = onClose,
         text = {
             SelectionContainer(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
-                Text(text)
+                androidx.compose.foundation.layout.Column {
+                    Text(text)
+                    val saved = tr("Tersimpan di Beranda", "Saved to Home")
+                    listOf("txt", "docx").forEach { type ->
+                        TextButton(onClick = {
+                            val file = newFile(context, "Teks", type)
+                            if (type == "txt") file.writeText(text) else writeDocx(file, text)
+                            android.widget.Toast.makeText(context, saved, android.widget.Toast.LENGTH_SHORT).show()
+                        }) { Text(tr("Simpan sebagai ", "Save as ") + type.uppercase()) }
+                    }
+                }
             }
         },
         confirmButton = {

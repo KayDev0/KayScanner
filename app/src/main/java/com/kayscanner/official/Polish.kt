@@ -36,7 +36,7 @@ fun notifyDone(context: Context, text: String) {
 }
 
 @Composable
-private fun Logo(size: Int) {
+fun Logo(size: Int) {
     Surface(color = androidx.compose.ui.graphics.Color(0xFF4560F0), shape = MaterialTheme.shapes.large) {
         Image(painterResource(R.drawable.ic_launcher_fg), null, Modifier.size(size.dp))
     }

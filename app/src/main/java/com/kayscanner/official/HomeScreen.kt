@@ -24,6 +24,7 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import java.io.File
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -139,6 +140,13 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
         )
     }
     val ready = online && !busy
+    var scanned by remember { mutableStateOf<String?>(null) }
+    scanned?.let { TextDialog(it) { scanned = null; docs = documents(context) } }
+    val pickCard = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.size == 2) work { idCard(context, uris) }
+        else if (uris.isNotEmpty()) toast(failed)
+    }
+    val cardHint = tr("Pilih 2 foto: depan lalu belakang", "Pick 2 photos: front then back")
     var tab by Prefs::tab
     var query by rememberSaveable { mutableStateOf("") }
     val pickFirst = tr("Pilih dokumen, lalu ketuk Baca teks", "Pick a document, then tap Read text")
@@ -160,6 +168,11 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
         onDismissRequest = { creating = false }, confirmButton = {},
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                TextButton({
+                    creating = false
+                    val file = newFile(context, "Lembar", "xlsx")
+                    writeSheet(file, emptyMap()); onOpen(file)
+                }) { Text("Spreadsheet (XLSX)") }
                 templates.forEach { (title, body) ->
                     TextButton({
                         creating = false
@@ -269,7 +282,7 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
                 val shown = docs.filter {
                     (tab == 0 || folder == null || it.parentFile == folder) &&
                         (tab == 0 || !onlyFavorite || isFavorite(context, it)) &&
-                        (it.name.contains(query, ignoreCase = true) || tags(context, it).contains(query, ignoreCase = true) || (query.length > 2 && it.extension != "pdf" &&
+                        (it.name.contains(query, ignoreCase = true) || meta(context).getString("text:${it.name}", "").orEmpty().contains(query, ignoreCase = true) || tags(context, it).contains(query, ignoreCase = true) || (query.length > 2 && it.extension != "pdf" &&
                             runCatching { readText(it).contains(query, ignoreCase = true) }.getOrDefault(false)))
                 }
                 if (shown.isEmpty()) Text(tr("Belum ada dokumen", "No documents yet"))
@@ -295,6 +308,12 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
             }
             if (tab == 2) ToolGrid(listOf(
                 importPdfTool, imageTool, signTool, newTool,
+                Tool(tr("Pindai QR", "Scan QR"), ready) {
+                    GmsBarcodeScanning.getClient(context).startScan()
+                        .addOnSuccessListener { scanned = it.rawValue }
+                        .addOnFailureListener { toast(failed) }
+                },
+                Tool(tr("KTP / Kartu", "ID card"), ready) { toast(cardHint); pickCard.launch(arrayOf("image/*")) },
                 Tool(tr("Gabung PDF", "Merge PDF"), ready && docs.size > 1) { merging = true }
             ), Modifier.fillMaxWidth())
             if (tab == 3) Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {

@@ -18,6 +18,12 @@ import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
 import com.tom_roush.pdfbox.util.Matrix as PdfMatrix
 import java.io.File
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
 
@@ -118,16 +124,16 @@ fun protect(context: Context, source: File, password: String) = edit(context, so
 }
 
 // Halaman dijadikan gambar JPEG, jadi teks di dalamnya tidak bisa dipilih lagi.
-fun compress(context: Context, source: File): File {
+fun compress(context: Context, source: File, width: Int = 1000, quality: Float = 0.6f): File {
     val target = newFile(context, "${source.nameWithoutExtension}_kompres")
     PDDocument().use { out ->
         val count = render(source, 0, 100).second
         for (i in 0 until count) {
-            val bitmap = render(source, i, 1000).first
+            val bitmap = render(source, i, width).first
             val box = PDRectangle(595f, 595f * bitmap.height / bitmap.width)
             val page = PDPage(box)
             out.addPage(page)
-            val image = JPEGFactory.createFromImage(out, bitmap, 0.6f)
+            val image = JPEGFactory.createFromImage(out, bitmap, quality)
             PDPageContentStream(out, page).use { it.drawImage(image, 0f, 0f, box.width, box.height) }
         }
         out.save(target)
@@ -135,17 +141,9 @@ fun compress(context: Context, source: File): File {
     return target
 }
 
-// Menggambar mengikuti arah halaman yang terlihat, termasuk halaman yang diputar.
-private fun stamp(document: PDDocument, i: Int, bitmap: Bitmap, scale: Float, opacity: Float, fx: Float, fy: Float) {
-    val page = document.getPage(i)
+private fun visual(page: PDPage): Triple<PdfMatrix, Float, Float> {
     val box = page.cropBox
     val rotation = (page.rotation + 360) % 360
-    val sideways = rotation == 90 || rotation == 270
-    val w = if (sideways) box.height else box.width
-    val h = if (sideways) box.width else box.height
-    var width = w * scale
-    var height = width * bitmap.height / bitmap.width
-    if (height > h * 0.15f) { width *= h * 0.15f / height; height = h * 0.15f }
     val x = box.lowerLeftX
     val y = box.lowerLeftY
     val matrix = when (rotation) {
@@ -154,6 +152,17 @@ private fun stamp(document: PDDocument, i: Int, bitmap: Bitmap, scale: Float, op
         270 -> PdfMatrix(0f, -1f, 1f, 0f, x, y + box.height)
         else -> PdfMatrix(1f, 0f, 0f, 1f, x, y)
     }
+    val sideways = rotation == 90 || rotation == 270
+    return Triple(matrix, if (sideways) box.height else box.width, if (sideways) box.width else box.height)
+}
+
+// Menggambar mengikuti arah halaman yang terlihat, termasuk halaman yang diputar.
+private fun stamp(document: PDDocument, i: Int, bitmap: Bitmap, scale: Float, opacity: Float, fx: Float, fy: Float, maxHeight: Float = 0.15f) {
+    val page = document.getPage(i)
+    val (matrix, w, h) = visual(page)
+    var width = w * scale
+    var height = width * bitmap.height / bitmap.width
+    if (height > h * maxHeight) { width *= h * maxHeight / height; height = h * maxHeight }
     val image = LosslessFactory.createFromImage(document, bitmap)
     PDPageContentStream(document, page, PDPageContentStream.AppendMode.APPEND, true, true).use {
         it.transform(matrix)
@@ -170,11 +179,65 @@ private fun stamp(document: PDDocument, i: Int, bitmap: Bitmap, scale: Float, op
 fun signPdf(context: Context, source: File, i: Int, signature: Bitmap, fx: Float, fy: Float, scale: Float) =
     edit(context, source, "ttd") { stamp(it, i, signature, scale, 1f, fx, fy) }
 
-fun watermark(context: Context, source: File, text: String) = edit(context, source, "wm") {
+fun textBitmap(text: String): Bitmap {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 120f; color = Color.RED }
     val bitmap = Bitmap.createBitmap(paint.measureText(text).toInt() + 20, 160, Bitmap.Config.ARGB_8888)
     Canvas(bitmap).drawText(text, 10f, 120f, paint)
-    for (i in 0 until it.numberOfPages) stamp(it, i, bitmap, 0.8f, 0.3f, 0.5f, 0.5f)
+    return bitmap
+}
+
+fun watermark(context: Context, source: File, mark: Bitmap, fx: Float, fy: Float, scale: Float, opacity: Float, angle: Float, tiled: Boolean) =
+    edit(context, source, "wm") { document ->
+        var bitmap = Bitmap.createBitmap(mark, 0, 0, mark.width, mark.height, android.graphics.Matrix().apply { postRotate(angle) }, true)
+        if (tiled) {
+            val sheet = Bitmap.createBitmap(1000, 1414, Bitmap.Config.ARGB_8888)
+            val w = 1000 * scale * 0.6f
+            val h = w * bitmap.height / bitmap.width
+            for (row in 0..3) for (column in 0..2) {
+                val x = column * 333f + (333 - w) / 2
+                val y = row * 353f + (353 - h) / 2
+                Canvas(sheet).drawBitmap(bitmap, null, RectF(x, y, x + w, y + h), Paint(Paint.FILTER_BITMAP_FLAG))
+            }
+            bitmap = sheet
+        }
+        for (i in 0 until document.numberOfPages) {
+            if (tiled) stamp(document, i, bitmap, 1f, opacity, 0.5f, 0.5f, 1f)
+            else stamp(document, i, bitmap, scale, opacity, fx, fy, 0.5f)
+        }
+    }
+
+// Menambah lapisan teks tak terlihat di atas gambar halaman. Hanya huruf Latin.
+fun makeSearchable(context: Context, source: File): File {
+    val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    val all = StringBuilder()
+    val target = edit(context, source, "ocr") { document ->
+        for (i in 0 until document.numberOfPages) {
+            val bitmap = render(source, i, 1600).first
+            val result = Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)))
+            all.appendLine(result.text)
+            val (matrix, w, h) = visual(document.getPage(i))
+            val k = w / bitmap.width
+            PDPageContentStream(document, document.getPage(i), PDPageContentStream.AppendMode.APPEND, true, true).use { stream ->
+                stream.transform(matrix)
+                result.textBlocks.flatMap { it.lines }.forEach { line ->
+                    val box = line.boundingBox ?: return@forEach
+                    val text = line.text.filter { it.code in 32..126 || it.code in 160..255 }
+                    val units = if (text.isBlank()) 0f else PDType1Font.HELVETICA.getStringWidth(text) / 1000
+                    if (units > 0f) {
+                        stream.beginText()
+                        stream.setRenderingMode(RenderingMode.NEITHER)
+                        stream.setFont(PDType1Font.HELVETICA, box.width() * k / units)
+                        stream.newLineAtOffset(box.left * k, h - box.bottom * k)
+                        stream.showText(text)
+                        stream.endText()
+                    }
+                }
+            }
+        }
+    }
+    recognizer.close()
+    meta(context).edit().putString("text:${target.name}", all.toString()).apply()
+    return target
 }
 
 // Hanya kolom teks dan kotak centang. Nilai centang: "1" atau kosong.
@@ -196,4 +259,54 @@ fun fillForm(context: Context, source: File, values: Map<String, String>) = edit
             is PDCheckBox -> if (value == "1") field.check() else field.unCheck()
         }
     }
+}
+
+fun annotate(context: Context, source: File, i: Int, overlay: Bitmap) =
+    edit(context, source, "coret") { stamp(it, i, overlay, 1f, 1f, 0.5f, 0.5f, 1f) }
+
+fun movePage(context: Context, source: File, i: Int, target: Int) = edit(context, source, "urut") {
+    val page = it.getPage(i)
+    it.removePage(i)
+    if (target < it.numberOfPages) it.pages.insertBefore(page, it.getPage(target)) else it.addPage(page)
+}
+
+fun splitAll(context: Context, source: File) {
+    val count = render(source, 0, 100).second
+    for (i in 0 until count) extractPage(context, source, i)
+}
+
+fun toImages(context: Context, source: File, tree: Uri) {
+    val resolver = context.contentResolver
+    val folder = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+        tree, android.provider.DocumentsContract.getTreeDocumentId(tree))
+    val count = render(source, 0, 100).second
+    for (i in 0 until count) {
+        val target = android.provider.DocumentsContract.createDocument(
+            resolver, folder, "image/jpeg", "${source.nameWithoutExtension}_${i + 1}.jpg")!!
+        resolver.openOutputStream(target)!!.use { render(source, i, 1600).first.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+    }
+}
+
+// Depan dan belakang kartu dalam satu lembar A4, seukuran kartu asli (85,6 x 54 mm).
+fun idCard(context: Context, uris: List<Uri>) {
+    require(uris.size == 2)
+    val pdf = PdfDocument()
+    try {
+        val page = pdf.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
+        uris.forEachIndexed { i, uri ->
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, bounds) }
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / inSampleSize > 1600) inSampleSize *= 2
+            }
+            val image = context.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, options)!! }
+            val scale = minOf(243f / image.width, 153f / image.height)
+            val w = image.width * scale
+            val top = 120f + i * 190f
+            page.canvas.drawBitmap(image, null, RectF((595 - w) / 2, top, (595 + w) / 2, top + image.height * scale), Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+        pdf.finishPage(page)
+        newFile(context, "Kartu").outputStream().use { pdf.writeTo(it) }
+    } finally { pdf.close() }
 }

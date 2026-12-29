@@ -1,0 +1,152 @@
+package com.kayscanner.official
+
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import java.io.File
+import java.util.zip.*
+
+fun column(i: Int): String = (if (i >= 26) column(i / 26 - 1) else "") + ('A' + i % 26)
+private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+private fun unesc(s: String) = s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+
+// Hanya lembar pertama. Kunci: baris ke kolom.
+fun readSheet(f: File): Map<Pair<Int, Int>, String> {
+    val cells = mutableMapOf<Pair<Int, Int>, String>()
+    if (f.extension.lowercase() == "csv") {
+        f.readLines().forEachIndexed { r, line ->
+            Regex("(?:^|,)(\"(?:[^\"]|\"\")*\"|[^,]*)").findAll(line).forEachIndexed { c, m ->
+                val v = m.groupValues[1]
+                cells[r to c] = if (v.length > 1 && v.startsWith("\"")) v.drop(1).dropLast(1).replace("\"\"", "\"") else v
+            }
+        }
+        return cells
+    }
+    ZipFile(f).use { z ->
+        fun read(n: String) = z.getEntry(n)?.let { z.getInputStream(it).reader().readText() }.orEmpty()
+        val dot = RegexOption.DOT_MATCHES_ALL
+        val t = Regex("<t(?: [^>]*)?>([^<]*)</t>")
+        val shared = Regex("<si>(.*?)</si>", dot).findAll(read("xl/sharedStrings.xml"))
+            .map { si -> t.findAll(si.value).joinToString("") { it.groupValues[1] } }.toList()
+        Regex("<c r=\"([A-Z]+)(\\d+)\"([^>]*?)(?:/>|>(.*?)</c>)", dot).findAll(read("xl/worksheets/sheet1.xml")).forEach { m ->
+            val (letters, row, attributes, inner) = m.destructured
+            val col = letters.fold(0) { n, ch -> n * 26 + (ch - 'A' + 1) } - 1
+            val formula = Regex("<f(?: [^>]*)?>([^<]*)</f>").find(inner)?.groupValues?.get(1)
+            val value = Regex("<(?:v|t)(?: [^>]*)?>([^<]*)<").find(inner)?.groupValues?.get(1).orEmpty()
+            val result = if (formula != null) "=$formula" else if ("t=\"s\"" in attributes) shared.getOrNull(value.toIntOrNull() ?: -1).orEmpty() else value
+            cells[(row.toInt() - 1) to col] = unesc(result)
+        }
+    }
+    return cells
+}
+
+fun writeSheet(f: File, cells: Map<Pair<Int, Int>, String>) {
+    val filled = cells.filterValues { it.isNotEmpty() }
+    if (f.extension.lowercase() == "csv") {
+        val rows = (filled.keys.maxOfOrNull { it.first } ?: -1) + 1
+        val cols = (filled.keys.maxOfOrNull { it.second } ?: -1) + 1
+        f.writeText((0 until rows).joinToString("\n") { r ->
+            (0 until cols).joinToString(",") { c ->
+                val v = filled[r to c].orEmpty()
+                if (v.any { it == ',' || it == '"' }) "\"" + v.replace("\"", "\"\"") + "\"" else v
+            }
+        })
+        return
+    }
+    val rows = filled.entries.groupBy { it.key.first }.toSortedMap().entries.joinToString("") { (r, list) ->
+        "<row r=\"${r + 1}\">" + list.sortedBy { it.key.second }.joinToString("") { (key, v) ->
+            val ref = column(key.second) + (r + 1)
+            if (v.startsWith("=")) "<c r=\"$ref\"><f>${esc(v.drop(1))}</f></c>"
+            else if (v.matches(Regex("-?(0|[1-9]\\d{0,14})(\\.\\d+)?"))) "<c r=\"$ref\"><v>$v</v></c>"
+            else "<c r=\"$ref\" t=\"inlineStr\"><is><t xml:space=\"preserve\">${esc(v)}</t></is></c>"
+        } + "</row>"
+    }
+    ZipOutputStream(f.outputStream()).use { zip ->
+        fun put(n: String, content: String) {
+            zip.putNextEntry(ZipEntry(n)); zip.write(("<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + content).toByteArray())
+        }
+        val pkg = "http://schemas.openxmlformats.org/package/2006"
+        val office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        val main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        val type = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+        put("[Content_Types].xml", "<Types xmlns=\"$pkg/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"$type.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"$type.worksheet+xml\"/></Types>")
+        put("_rels/.rels", "<Relationships xmlns=\"$pkg/relationships\"><Relationship Id=\"rId1\" Type=\"$office/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")
+        put("xl/workbook.xml", "<workbook xmlns=\"$main\" xmlns:r=\"$office\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>")
+        put("xl/_rels/workbook.xml.rels", "<Relationships xmlns=\"$pkg/relationships\"><Relationship Id=\"rId1\" Type=\"$office/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>")
+        put("xl/worksheets/sheet1.xml", "<worksheet xmlns=\"$main\"><sheetData>$rows</sheetData></worksheet>")
+    }
+}
+
+@Composable
+fun SheetScreen(file: File, online: Boolean, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val original = remember { runCatching { readSheet(file) }.getOrNull() }
+    val cells = remember { mutableStateMapOf<Pair<Int, Int>, String>().apply { putAll(original.orEmpty()) } }
+    var rows by remember { mutableIntStateOf(maxOf(30, (cells.keys.maxOfOrNull { it.first } ?: 0) + 1)) }
+    var cols by remember { mutableIntStateOf(maxOf(6, (cells.keys.maxOfOrNull { it.second } ?: 0) + 1)) }
+    var changed by remember { mutableStateOf(false) }
+    val failed = tr("Gagal menyimpan", "Could not save")
+    fun fail() = Toast.makeText(context, failed, Toast.LENGTH_SHORT).show()
+    fun leave() {
+        val saved = runCatching {
+            if (changed && original != null) {
+                val ours = file.extension.lowercase() == "csv" || ZipFile(file).use { it.size() == 5 }
+                writeSheet(if (ours) file else free(file.parentFile!!, file.nameWithoutExtension + "_edit", "xlsx"), cells)
+            }
+        }
+        if (saved.isSuccess) onBack() else fail()
+    }
+    BackHandler { leave() }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) runCatching {
+            val temp = File(context.cacheDir, "export." + file.extension.lowercase())
+            if (changed) writeSheet(temp, cells) else file.copyTo(temp, overwrite = true)
+            context.contentResolver.openOutputStream(uri)!!.use { out -> temp.inputStream().use { it.copyTo(out) } }
+        }.onFailure { fail() }
+    }
+    val side = rememberScrollState()
+    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(8.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+            TextButton({ leave() }) { Text(tr("Simpan & kembali", "Save & back")) }
+            TextButton({ export.launch(file.name) }, enabled = online) { Text(tr("Simpan ke HP", "Save to phone")) }
+            TextButton({ if (trash(context, file)) onBack() }, enabled = online) { Text(tr("Hapus", "Delete")) }
+        }
+        Row {
+            TextButton({ rows += 10 }) { Text(tr("+ Baris", "+ Rows")) }
+            TextButton({ cols++ }) { Text(tr("+ Kolom", "+ Column")) }
+        }
+        Row(Modifier.horizontalScroll(side)) {
+            Spacer(Modifier.width(40.dp))
+            repeat(cols) { Text(column(it), Modifier.width(110.dp).padding(4.dp)) }
+        }
+        LazyColumn(Modifier.weight(1f)) {
+            items(rows) { r ->
+                Row(Modifier.horizontalScroll(side)) {
+                    Text("${r + 1}", Modifier.width(40.dp).padding(vertical = 10.dp))
+                    repeat(cols) { c ->
+                        BasicTextField(
+                            cells[r to c].orEmpty(), { cells[r to c] = it; changed = true },
+                            Modifier.width(110.dp).height(44.dp).border(0.5.dp, MaterialTheme.colorScheme.outline).padding(8.dp),
+                            readOnly = !online || original == null, singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
