@@ -27,23 +27,45 @@ import com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
 
-fun documents(context: Context): List<File> = context.filesDir.walkTopDown()
+fun documents(context: Context): List<File> = root(context).walkTopDown()
     .onEnter { it.name != "trash" }
     .filter { it.isFile && it.extension.lowercase() in listOf("pdf", "txt", "docx", "xlsx", "pptx", "csv", "md") }
     .sortedByDescending { it.lastModified() }.toList()
 
 fun newFile(context: Context, name: String, ext: String = "pdf"): File {
     val base = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(60).ifBlank { "Dokumen" }
-    return free(context.filesDir, base, ext)
+    return free(root(context), base, ext)
 }
 
-fun importPdf(context: Context, uri: Uri) {
-    val name = context.contentResolver.query(uri, null, null, null, null)?.use {
-        if (it.moveToFirst()) it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
-    } ?: "Impor"
-    context.contentResolver.openInputStream(uri)!!.use { input ->
-        newFile(context, name.substringBeforeLast('.'), name.substringAfterLast('.', "pdf").lowercase()).outputStream().use { input.copyTo(it) }
+fun root(context: Context): File = context.getExternalFilesDir(null) ?: context.filesDir
+
+// Pindahkan dokumen dari versi lama (penyimpanan internal).
+fun migrate(context: Context) {
+    val old = context.filesDir
+    val new = root(context)
+    if (old == new) return
+    old.listFiles()?.filter { it.name == "folders" || it.name == "trash" || it.extension.lowercase() in listOf("pdf", "txt", "docx", "xlsx", "pptx", "csv", "md") }
+        ?.forEach { if (runCatching { it.copyRecursively(File(new, it.name)) }.isSuccess) it.deleteRecursively() }
+}
+
+fun importPdf(context: Context, uri: Uri): File {
+    val name = runCatching {
+        context.contentResolver.query(uri, null, null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Impor"
+    val byType = when (context.contentResolver.getType(uri)) {
+        "text/plain" -> "txt"
+        "text/csv", "text/comma-separated-values" -> "csv"
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> "xlsx"
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> "pptx"
+        else -> "pdf"
     }
+    val ext = name.substringAfterLast('.', byType).lowercase()
+    val target = newFile(context, name.substringBeforeLast('.'), ext)
+    context.contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { input.copyTo(it) } }
+    return target
 }
 
 fun imagesToPdf(context: Context, uris: List<Uri>) {

@@ -40,6 +40,7 @@ fun SignatureScreen(online: Boolean, onBack: () -> Unit) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) picture = runCatching { SignatureStore.photo(context, uri, ink.toArgb()) }.getOrNull()
     }
+    val savedHint = tr("Tersimpan. Buka PDF lalu ketuk Tanda tangani.", "Saved. Open a PDF and tap Sign.")
     Scaffold { padding ->
         Column(
             Modifier.padding(padding).padding(20.dp).verticalScroll(rememberScrollState()),
@@ -93,6 +94,7 @@ fun SignatureScreen(online: Boolean, onBack: () -> Unit) {
                         1 -> picture?.let { SignatureStore.store(context, it) }
                         else -> SignatureStore.store(context, SignatureStore.typed(name, ink.toArgb()))
                     }
+                    android.widget.Toast.makeText(context, savedHint, android.widget.Toast.LENGTH_LONG).show()
                     onBack()
                 }
             ) { Text(stringResource(R.string.save)) }

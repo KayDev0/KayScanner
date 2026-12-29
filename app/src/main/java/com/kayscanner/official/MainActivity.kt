@@ -67,6 +67,29 @@ fun authenticate(context: Context, onSuccess: () -> Unit) {
 class MainActivity : FragmentActivity() {
     private var locked by mutableStateOf(false)
     private var stoppedAt = 0L
+    private var incoming by mutableStateOf<String?>(null)
+
+    // File yang dibuka dari aplikasi lain disalin dulu ke KayScanner.
+    private fun receive(intent: android.content.Intent) {
+        @Suppress("DEPRECATION")
+        val uri = when (intent.action) {
+            android.content.Intent.ACTION_VIEW -> intent.data
+            android.content.Intent.ACTION_SEND -> intent.getParcelableExtra<android.net.Uri>(android.content.Intent.EXTRA_STREAM)
+            else -> null
+        } ?: return
+        kotlin.concurrent.thread {
+            val result = runCatching { importPdf(this, uri) }
+            runOnUiThread {
+                result.onSuccess { incoming = it.path }
+                    .onFailure { android.widget.Toast.makeText(this, "Gagal membuka file", android.widget.Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        receive(intent)
+    }
 
     override fun attachBaseContext(base: Context) {
         val lang = base.getSharedPreferences("prefs", Context.MODE_PRIVATE).getInt("lang", 0)
@@ -88,7 +111,9 @@ class MainActivity : FragmentActivity() {
         com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(applicationContext)
         Prefs.load(this)
         locked = Prefs.lock
+        migrate(this)
         purgeTrash(this)
+        if (savedInstanceState == null) receive(intent)
         scheduleReminder(this)
         setContent {
             val dark = Prefs.mode == 2 || (Prefs.mode == 0 && isSystemInDarkTheme())
@@ -125,6 +150,14 @@ class MainActivity : FragmentActivity() {
                     var splash by rememberSaveable { mutableStateOf(true) }
                     var route by rememberSaveable { mutableStateOf("home") }
                     val online by rememberOnline()
+                    LaunchedEffect(incoming) {
+                        val path = incoming ?: return@LaunchedEffect
+                        // Jangan tinggalkan editor yang mungkin belum disimpan
+                        val editing = route.startsWith("/") && !route.endsWith(".pdf", true)
+                        if (editing) android.widget.Toast.makeText(this@MainActivity, "Tersimpan di Beranda", android.widget.Toast.LENGTH_LONG).show()
+                        else route = path
+                        incoming = null
+                    }
                     BackHandler(route != "home") { route = "home" }
                     val screen = if (splash) "splash" else if (!Prefs.welcomed) "welcome" else route
                     AnimatedContent(screen, transitionSpec = {

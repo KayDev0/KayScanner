@@ -21,8 +21,8 @@ fun free(dir: File, name: String, ext: String): File {
     while (file.exists()) file = File(dir, "$name ($n).$ext").also { n++ }
     return file
 }
-fun trashDir(c: Context) = File(c.filesDir, "trash")
-fun folders(c: Context) = File(c.filesDir, "folders").listFiles { f -> f.isDirectory }?.sortedBy { it.name }.orEmpty()
+fun trashDir(c: Context) = File(root(c), "trash")
+fun folders(c: Context) = File(root(c), "folders").listFiles { f -> f.isDirectory }?.sortedBy { it.name }.orEmpty()
 fun trash(c: Context, f: File): Boolean {
     val target = free(trashDir(c), f.nameWithoutExtension, f.extension)
     return f.renameTo(target).also { if (it) target.setLastModified(System.currentTimeMillis()) }
@@ -33,15 +33,15 @@ fun purgeTrash(c: Context) = trashDir(c).listFiles()
 // Tanda tangan tidak ikut: kunci enkripsinya hanya ada di HP ini.
 fun backup(c: Context, out: java.io.OutputStream) = ZipOutputStream(out).use { zip ->
     documents(c).forEach { f ->
-        zip.putNextEntry(ZipEntry(f.relativeTo(c.filesDir).invariantSeparatorsPath))
+        zip.putNextEntry(ZipEntry(f.relativeTo(root(c)).invariantSeparatorsPath))
         f.inputStream().use { it.copyTo(zip) }
     }
 }
 fun restore(c: Context, input: java.io.InputStream) = ZipInputStream(input).use { zip ->
     while (true) {
         val entry = zip.nextEntry ?: break
-        val path = File(c.filesDir, entry.name).canonicalFile
-        if (entry.isDirectory || !path.path.startsWith(c.filesDir.canonicalPath + File.separator)) continue
+        val path = File(root(c), entry.name).canonicalFile
+        if (entry.isDirectory || !path.path.startsWith(root(c).canonicalPath + File.separator)) continue
         free(path.parentFile!!, path.nameWithoutExtension, path.extension).outputStream().use { zip.copyTo(it) }
     }
 }

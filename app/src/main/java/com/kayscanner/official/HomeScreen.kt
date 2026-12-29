@@ -54,7 +54,7 @@ import kotlinx.coroutines.withContext
 fun tr(id: String, en: String): String =
     if (LocalConfiguration.current.locales[0].language in listOf("in", "id")) id else en
 
-class Tool(val label: String, val enabled: Boolean, val run: () -> Unit)
+class Tool(val label: String, val enabled: Boolean, val icon: Int = R.drawable.ic_tools, val run: () -> Unit)
 
 @Composable
 fun ToolGrid(tools: List<Tool>, modifier: Modifier = Modifier) {
@@ -66,8 +66,13 @@ fun ToolGrid(tools: List<Tool>, modifier: Modifier = Modifier) {
         items(tools) {
             FilledTonalButton(
                 onClick = it.run, enabled = it.enabled, shape = MaterialTheme.shapes.medium,
-                contentPadding = PaddingValues(4.dp), modifier = Modifier.height(64.dp)
-            ) { Text(it.label, style = MaterialTheme.typography.labelMedium) }
+                contentPadding = PaddingValues(4.dp), modifier = Modifier.height(80.dp)
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(painterResource(it.icon), null, Modifier.size(26.dp))
+                    Text(it.label, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, maxLines = 2)
+                }
+            }
         }
     }
 }
@@ -140,21 +145,27 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
         )
     }
     val ready = online && !busy
+    val needTwo = tr("Butuh minimal 2 PDF", "Needs at least 2 PDFs")
     var scanned by remember { mutableStateOf<String?>(null) }
     scanned?.let { TextDialog(it) { scanned = null; docs = documents(context) } }
-    val pickCard = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.size == 2) work { idCard(context, uris) }
-        else if (uris.isNotEmpty()) toast(failed)
+    var front by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
+    val backHint = tr("Sekarang pilih foto belakang", "Now pick the back photo")
+    val pickBack = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val first = front
+        if (uri != null && first != null) work { idCard(context, listOf(first, uri)) }
     }
-    val cardHint = tr("Pilih 2 foto: depan lalu belakang", "Pick 2 photos: front then back")
+    val pickCard = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) { front = uri; toast(backHint); pickBack.launch(arrayOf("image/*")) }
+    }
+    val cardHint = tr("Pilih foto depan dulu", "Pick the front photo first")
     var tab by Prefs::tab
     var query by rememberSaveable { mutableStateOf("") }
     val pickFirst = tr("Pilih dokumen, lalu ketuk Baca teks", "Pick a document, then tap Read text")
-    val importPdfTool = Tool(tr("Impor", "Import"), ready) { pickPdf.launch(arrayOf("application/pdf", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    val importPdfTool = Tool(tr("Impor", "Import"), ready, R.drawable.ic_imp) { pickPdf.launch(arrayOf("application/pdf", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation", "text/csv", "text/markdown", "text/comma-separated-values")) }
-    val imageTool = Tool(tr("Gambar ke PDF", "Image to PDF"), ready) { pickImages.launch(arrayOf("image/*")) }
-    val signTool = Tool(tr("TTD", "Sign"), ready, onSign)
+    val imageTool = Tool(tr("Gambar ke PDF", "Image to PDF"), ready, R.drawable.ic_image) { pickImages.launch(arrayOf("image/*")) }
+    val signTool = Tool(tr("TTD", "Sign"), ready, R.drawable.ic_sign, run = onSign)
     var creating by remember { mutableStateOf(false) }
     var folder by remember { mutableStateOf<File?>(null) }
     var adding by remember { mutableStateOf(false) }
@@ -163,7 +174,7 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
     var tagText by remember { mutableStateOf("") }
     var favorite by remember { mutableStateOf(false) }
     var folderName by remember { mutableStateOf("") }
-    val newTool = Tool(tr("Buat Baru", "New"), ready) { creating = true }
+    val newTool = Tool(tr("Buat Baru", "New"), ready, R.drawable.ic_add) { creating = true }
     if (creating) AlertDialog(
         onDismissRequest = { creating = false }, confirmButton = {},
         text = {
@@ -191,7 +202,7 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
         onDismissRequest = { adding = false },
         text = { OutlinedTextField(folderName, { folderName = it.filter { c -> c.isLetterOrDigit() || c == ' ' } }) },
         confirmButton = { TextButton({
-            if (folderName.isNotBlank()) File(context.filesDir, "folders/${folderName.trim()}").mkdirs()
+            if (folderName.isNotBlank()) File(root(context), "folders/${folderName.trim()}").mkdirs()
             folderName = ""; adding = false
         }) { Text("OK") } }
     )
@@ -204,11 +215,11 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
                     FilterChip(favorite, { favorite = !favorite; meta(context).edit().putBoolean("fav:${file.name}", favorite).apply() }, { Text(tr("Favorit", "Favorite")) })
                     OutlinedTextField(tagText, { tagText = it; meta(context).edit().putString("tag:${file.name}", it).apply() }, label = { Text("Tag") })
                     Text(tr("Pindah ke", "Move to"))
-                    (listOf(context.filesDir) + folders(context)).forEach { dir ->
+                    (listOf(root(context)) + folders(context)).forEach { dir ->
                         TextButton({
                             if (dir != file.parentFile) file.renameTo(free(dir, file.nameWithoutExtension, file.extension))
                             docs = documents(context); moving = null
-                        }) { Text(if (dir == context.filesDir) tr("Tanpa folder", "No folder") else dir.name) }
+                        }) { Text(if (dir == root(context)) tr("Tanpa folder", "No folder") else dir.name) }
                     }
                 }
             }
@@ -253,7 +264,7 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
                         R.drawable.ic_imp to importPdfTool,
-                        R.drawable.ic_ocr to Tool("OCR", ready) { tab = 1; toast(pickFirst) },
+                        R.drawable.ic_ocr to Tool("OCR", ready, R.drawable.ic_ocr) { tab = 1; toast(pickFirst) },
                         R.drawable.ic_sign to signTool,
                         R.drawable.ic_add to newTool
                     ).forEach { (icon, tool) ->
@@ -308,13 +319,13 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
             }
             if (tab == 2) ToolGrid(listOf(
                 importPdfTool, imageTool, signTool, newTool,
-                Tool(tr("Pindai QR", "Scan QR"), ready) {
+                Tool(tr("Pindai QR", "Scan QR"), ready, R.drawable.ic_qr) {
                     GmsBarcodeScanning.getClient(context).startScan()
                         .addOnSuccessListener { scanned = it.rawValue }
-                        .addOnFailureListener { toast(failed) }
+                        .addOnFailureListener { toast("QR: " + it.localizedMessage) }
                 },
-                Tool(tr("KTP / Kartu", "ID card"), ready) { toast(cardHint); pickCard.launch(arrayOf("image/*")) },
-                Tool(tr("Gabung PDF", "Merge PDF"), ready && docs.size > 1) { merging = true }
+                Tool(tr("KTP / Kartu", "ID card"), ready, R.drawable.ic_card) { toast(cardHint); pickCard.launch(arrayOf("image/*")) },
+                Tool(tr("Gabung PDF", "Merge PDF"), ready, R.drawable.ic_merge) { if (docs.count { it.extension == "pdf" } > 1) merging = true else toast(needTwo) }
             ), Modifier.fillMaxWidth())
             if (tab == 3) Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
                 SettingsPanel(onAbout)

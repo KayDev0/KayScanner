@@ -229,29 +229,29 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
             val page = any && count > 0
             fun open(kind: String) { input = ""; ask = kind }
             ToolGrid(listOf(
-                Tool(tr("Baca teks", "Read text"), page) { shown?.let { read(it.first) } },
-                Tool(tr("Tanda tangani", "Sign"), page) {
+                Tool(tr("Baca teks", "Read text"), page, R.drawable.ic_ocr) { shown?.let { read(it.first) } },
+                Tool(tr("Tanda tangani", "Sign"), page, R.drawable.ic_sign) {
                     val signature = runCatching { SignatureStore.load(context) }.getOrNull()
                     if (signature == null) message(noSign) else placing = signature
                 },
-                Tool(tr("Isi formulir", "Fill form"), page) { openForm() },
-                Tool("Watermark", page) { marking = true },
-                Tool(tr("Bisa dicari", "Searchable"), page) { work { makeSearchable(context, file) } },
-                Tool(tr("Putar halaman", "Rotate page"), page) { work { rotate(context, file, index) } },
-                Tool(tr("Ambil halaman", "Extract page"), page) { work { extractPage(context, file, index) } },
-                Tool(tr("Hapus halaman", "Delete page"), page && count > 1) { work { removePage(context, file, index) } },
-                Tool(tr("Kompres", "Compress"), page) { levels = true },
-                Tool(tr("Coret dan teks", "Draw and text"), page) { drawing = true },
-                Tool(tr("Geser ke depan", "Move earlier"), page && index > 0) { Prefs.page = index - 1; work { movePage(context, file, index, index - 1) } },
-                Tool(tr("Geser ke belakang", "Move later"), page && index < count - 1) { Prefs.page = index + 1; work { movePage(context, file, index, index + 1) } },
-                Tool(tr("Pisah semua", "Split all"), page && count > 1) { work(savedFile) { splitAll(context, file) } },
-                Tool(tr("Jadi JPG", "To JPG"), page) { images.launch(null) },
-                Tool(tr("Kunci sandi", "Lock"), page) { open("lock") },
-                Tool(tr("Bagikan", "Share"), any) { share() },
-                Tool(tr("Simpan ke HP", "Save to phone"), any) { export.launch(file.name) },
-                Tool(tr("Ubah nama", "Rename"), any) { open("name") },
-                Tool(tr("Hapus file", "Delete file"), any) { open("delete") }
-            ), Modifier.height(208.dp))
+                Tool(tr("Isi formulir", "Fill form"), page, R.drawable.ic_file) { openForm() },
+                Tool("Watermark", page, R.drawable.ic_water) { marking = true },
+                Tool(tr("Bisa dicari", "Searchable"), page, R.drawable.ic_search) { work { makeSearchable(context, file) } },
+                Tool(tr("Putar halaman", "Rotate page"), page, R.drawable.ic_rotate) { work { rotate(context, file, index) } },
+                Tool(tr("Ambil halaman", "Extract page"), page, R.drawable.ic_up) { work { extractPage(context, file, index) } },
+                Tool(tr("Hapus halaman", "Delete page"), page && count > 1, R.drawable.ic_trash) { work { removePage(context, file, index) } },
+                Tool(tr("Kompres", "Compress"), page, R.drawable.ic_zip) { levels = true },
+                Tool(tr("Coret dan teks", "Draw and text"), page, R.drawable.ic_pen) { drawing = true },
+                Tool(tr("Geser ke depan", "Move earlier"), page && index > 0, R.drawable.ic_prev) { Prefs.page = index - 1; work { movePage(context, file, index, index - 1) } },
+                Tool(tr("Geser ke belakang", "Move later"), page && index < count - 1, R.drawable.ic_nxt) { Prefs.page = index + 1; work { movePage(context, file, index, index + 1) } },
+                Tool(tr("Pisah semua", "Split all"), page && count > 1, R.drawable.ic_file) { work(savedFile) { splitAll(context, file) } },
+                Tool(tr("Jadi JPG", "To JPG"), page, R.drawable.ic_image) { images.launch(null) },
+                Tool(tr("Kunci sandi", "Lock"), page, R.drawable.ic_lock) { open("lock") },
+                Tool(tr("Bagikan", "Share"), any, R.drawable.ic_send) { share() },
+                Tool(tr("Simpan ke HP", "Save to phone"), any, R.drawable.ic_imp) { export.launch(file.name) },
+                Tool(tr("Ubah nama", "Rename"), any, R.drawable.ic_pen) { open("name") },
+                Tool(tr("Hapus file", "Delete file"), any, R.drawable.ic_trash) { open("delete") }
+            ), Modifier.height(232.dp))
         }
     }
 }
