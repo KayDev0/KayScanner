@@ -2,3 +2,5 @@
 build/
 local.properties
 *.jks
+*.p12
+KEYSTORE_BASE64.txt

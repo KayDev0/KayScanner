@@ -68,7 +68,15 @@ fun writeDocx(f: File, text: String) = ZipOutputStream(f.outputStream()).use { z
     put("word/document.xml", """$head<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>$paragraphs</w:body></w:document>""")
 }
 
-val templates = listOf(
+fun templates(english: Boolean) = if (english) listOf(
+    "Blank document" to "",
+    "Job application" to "[City], [date]\n\nSubject: Job application\n\nTo the HR Department\n[company]\n\nDear Sir or Madam,\nI, [name], wish to apply for the position of [position].\n\nSincerely,\n\n[name]",
+    "Leave request" to "[City], [date]\n\nTo [recipient]\n\nDear Sir or Madam,\nI, [name], request leave on [date] because [reason].\n\nSincerely,\n\n[name]",
+    "Resume" to "[NAME]\n[phone] | [email] | [address]\n\nEDUCATION\n\nEXPERIENCE\n\nSKILLS\n",
+    "Receipt" to "RECEIPT\nNo: [number]\nReceived from: [name]\nAmount: Rp [amount]\nFor: [purpose]\n\n[City], [date]\n\n[recipient]",
+    "Invoice" to "INVOICE [number]\nDate: [date]\nTo: [customer]\n\nItem | Qty | Price\n\nTOTAL: Rp [total]",
+    "Meeting minutes" to "MEETING MINUTES\nDate: [date]\nAttendees: [names]\n\nDiscussion:\n\nDecisions:\n\nAction items:\n"
+) else listOf(
     "Dokumen kosong" to "",
     "Surat lamaran" to "[Kota], [tanggal]\n\nPerihal: Lamaran pekerjaan\n\nKepada Yth.\nHRD [nama perusahaan]\n\nDengan hormat,\nSaya [nama] mengajukan lamaran untuk posisi [posisi].\n\nHormat saya,\n\n[nama]",
     "Surat izin" to "[Kota], [tanggal]\n\nKepada Yth. [penerima]\n\nDengan hormat,\nSaya [nama] memohon izin tidak hadir pada [tanggal] karena [alasan].\n\nHormat saya,\n\n[nama]",
@@ -102,9 +110,13 @@ fun EditorScreen(file: File, online: Boolean, onBack: () -> Unit) {
             if (docx) writeDocx(file, text) else file.writeText(text)
         }
     }.isSuccess
-    fun leave() {
+    var warn by remember { mutableStateOf(false) }
+    val external = remember { docx && !original(context, file).exists() && runCatching { ZipFile(file).use { it.size() != 3 } }.getOrDefault(false) }
+    fun save() {
         if (persist()) onBack() else Toast.makeText(context, failed, Toast.LENGTH_SHORT).show()
     }
+    fun leave() { if (external && original != null && text != original) warn = true else save() }
+    if (warn) SaveWarning({ warn = false; save() }, { warn = false; onBack() }, { warn = false })
     BackHandler { leave() }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) runCatching {

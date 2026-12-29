@@ -45,9 +45,10 @@ fun WatermarkDialog(onClose: () -> Unit, onApply: (Mark) -> Unit) {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                 OutlinedTextField(text, { text = it; logo = null }, label = { Text(tr("Teks", "Text")) })
                 Row {
-                    listOf("SALINAN", "RAHASIA").forEach { preset -> TextButton({ text = preset; logo = null }) { Text(preset) } }
+                    listOf(tr("SALINAN", "COPY"), tr("RAHASIA", "CONFIDENTIAL")).forEach { preset -> TextButton({ text = preset; logo = null }) { Text(preset) } }
                 }
-                TextButton({ text = "Hanya untuk verifikasi"; logo = null }) { Text("Hanya untuk verifikasi") }
+                val verify = tr("Hanya untuk verifikasi", "For verification only")
+                TextButton({ text = verify; logo = null }) { Text(verify) }
                 OutlinedButton({ pick.launch("image/*") }) { Text(if (logo == null) tr("Pakai logo", "Use a logo") else tr("Logo dipilih", "Logo selected")) }
                 TextButton({ place = (place + 1) % places.size }) { Text(tr("Posisi: ", "Position: ") + places[place]) }
                 Text(tr("Ukuran", "Size")); Slider(scale, { scale = it }, valueRange = 0.2f..0.9f)

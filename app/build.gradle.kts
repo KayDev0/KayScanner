@@ -10,10 +10,31 @@ android {
         applicationId = "com.kayscanner.official"
         minSdk = 26
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.3.0"
+        versionCode = 16
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        versionName = "0.4.0"
     }
     buildFeatures { compose = true }
+    val keystore = System.getenv("KEYSTORE_FILE")
+    signingConfigs {
+        create("release") {
+            if (keystore != null) {
+                storeFile = file(keystore)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = "kayscanner"
+                keyPassword = System.getenv("KEYSTORE_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (keystore != null) signingConfig = signingConfigs.getByName("release")
+        }
+    }
+    lint { checkReleaseBuilds = false }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

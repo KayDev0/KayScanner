@@ -17,9 +17,9 @@ class ReminderWorker(context: Context, params: WorkerParameters) : Worker(contex
         val now = System.currentTimeMillis()
         val day = 86_400_000L
         val expiring = trashDir(c).listFiles()?.count { now - it.lastModified() > 27 * day } ?: 0
-        if (expiring > 0) notifyDone(c, "$expiring file di Sampah segera dihapus / expiring soon")
+        if (expiring > 0) notifyDone(c, say(c, "$expiring file di Sampah segera dihapus", "$expiring files in Trash expire soon"))
         else if (documents(c).isNotEmpty() && now - meta(c).getLong("backup", 0) > 7 * day)
-            notifyDone(c, "Waktunya cadangkan dokumen / Time to back up")
+            notifyDone(c, say(c, "Waktunya cadangkan dokumen", "Time to back up your documents"))
         purgeTrash(c)
         return Result.success()
     }
@@ -55,4 +55,11 @@ fun officeText(f: File): String = ZipFile(f).use { z ->
             }
         }.joinToString("\n\n")
     }
+}
+
+// Untuk teks di luar Compose.
+fun say(c: Context, id: String, en: String): String {
+    val chosen = c.getSharedPreferences("prefs", Context.MODE_PRIVATE).getInt("lang", 0)
+    val indonesian = if (chosen == 0) java.util.Locale.getDefault().language in listOf("in", "id") else chosen == 1
+    return if (indonesian) id else en
 }

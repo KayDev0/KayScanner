@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import java.io.File
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import java.util.zip.*
 
@@ -103,7 +105,9 @@ fun SheetScreen(file: File, online: Boolean, onBack: () -> Unit) {
     var changed by remember { mutableStateOf(false) }
     val failed = tr("Gagal menyimpan", "Could not save")
     fun fail() = Toast.makeText(context, failed, Toast.LENGTH_SHORT).show()
-    fun leave() {
+    var warn by remember { mutableStateOf(false) }
+    val external = remember { file.extension.lowercase() == "xlsx" && !original(context, file).exists() && runCatching { ZipFile(file).use { it.size() != 5 } }.getOrDefault(false) }
+    fun save() {
         val saved = runCatching {
             if (changed && original != null) {
                 snapshot(context, file)
@@ -112,6 +116,8 @@ fun SheetScreen(file: File, online: Boolean, onBack: () -> Unit) {
         }
         if (saved.isSuccess) onBack() else fail()
     }
+    fun leave() { if (external && changed && original != null) warn = true else save() }
+    if (warn) SaveWarning({ warn = false; save() }, { warn = false; onBack() }, { warn = false })
     BackHandler { leave() }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) runCatching {
@@ -130,6 +136,8 @@ fun SheetScreen(file: File, online: Boolean, onBack: () -> Unit) {
         }
     }
     val editable = online && original != null
+    var selected by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var query by remember { mutableStateOf<String?>(null) }
     @Composable
     fun line(r: Int) {
         Row {
@@ -137,8 +145,10 @@ fun SheetScreen(file: File, online: Boolean, onBack: () -> Unit) {
             Row(Modifier.horizontalScroll(side)) {
                 repeat(cols) { c ->
                     BasicTextField(
-                        cells[r to c].orEmpty(), { cells[r to c] = it; changed = true },
-                        Modifier.width(widths[c]).height(44.dp).background(if (r == 0) colors.head else colors.sheet)
+                        if (selected == r to c) cells[r to c].orEmpty() else display(cells[r to c].orEmpty(), cells),
+                        { cells[r to c] = it; changed = true },
+                        Modifier.width(widths[c]).height(44.dp).onFocusChanged { if (it.isFocused) selected = r to c }
+                            .background(if (!query.isNullOrEmpty() && cells[r to c]?.contains(query!!, ignoreCase = true) == true) Color(0x66FFD600) else if (r == 0) colors.head else colors.sheet)
                             .border(0.5.dp, colors.line).padding(8.dp),
                         readOnly = !editable, singleLine = true,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.ink,
@@ -165,9 +175,8 @@ fun SheetScreen(file: File, online: Boolean, onBack: () -> Unit) {
         LazyColumn(Modifier.weight(1f)) {
             items(rows - 1) { line(it + 1) }
         }
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
-            TextButton({ rows += 10 }, enabled = editable) { Text(tr("+ Baris", "+ Rows")) }
-            TextButton({ cols++ }, enabled = editable) { Text(tr("+ Kolom", "+ Column")) }
+        if (editable) CompositionLocalProvider(LocalContentColor provides colors.ink) {
+            SheetTools(cells, selected, query, { query = it }, { changed = true }, { rows += 10 }, { cols++ })
         }
     }
 }

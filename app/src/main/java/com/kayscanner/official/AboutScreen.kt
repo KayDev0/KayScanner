@@ -41,6 +41,25 @@ private val terms = listOf(
     "Aplikasi disediakan sebagaimana adanya. Ketentuan dapat diperbarui."
 )
 
+private val privacyEn = listOf(
+    "Documents are processed and stored on your phone. KayScanner does not upload them to our servers.",
+    "No account and no ads.",
+    "The scanner and text reader use Google ML Kit and Google Play services, which may collect device and diagnostic data under Google\u2019s policy.",
+    "Internet and network state permissions are used to check the connection. Notifications are used for task updates and reminders.",
+    "Signatures are stored encrypted. The app does not password-protect documents or backup ZIP files, so keep them safe.",
+    "Documents leave the app only when you share, export or back them up.",
+    "Uninstalling the app deletes the documents inside it."
+)
+private val termsEn = listOf(
+    "KayScanner is free and has no ads.",
+    "You are responsible for document content and your right to scan or share it.",
+    "Do not forge documents or use another person\u2019s signature without permission.",
+    "Signatures here are visual, not certified electronic signatures.",
+    "OCR and conversion results may be wrong. Check them before use.",
+    "Back up important documents regularly.",
+    "The app is provided as is. These terms may be updated."
+)
+
 @Composable
 private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
@@ -77,6 +96,7 @@ private fun Choices(title: String, labels: List<String>, selected: Int, pick: (I
 @Composable
 private fun LegalItems() {
     var shown by remember { mutableStateOf(0) }
+    val english = tr("id", "en") == "en"
     Item(R.drawable.ic_shield, tr("Kebijakan privasi", "Privacy policy")) { shown = 1 }
     Item(R.drawable.ic_file, tr("Persyaratan penggunaan", "Terms of use")) { shown = 2 }
     if (shown > 0) AlertDialog(
@@ -84,8 +104,8 @@ private fun LegalItems() {
         title = { Text(if (shown == 1) tr("Kebijakan privasi", "Privacy policy") else tr("Persyaratan penggunaan", "Terms of use")) },
         text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
-                Text("29 Desember 2026", style = MaterialTheme.typography.labelMedium)
-                (if (shown == 1) privacy else terms).forEachIndexed { i, line -> Text("${i + 1}. $line") }
+                Text(tr("29 Desember 2026", "29 December 2026"), style = MaterialTheme.typography.labelMedium)
+                (if (shown == 1) (if (english) privacyEn else privacy) else (if (english) termsEn else terms)).forEachIndexed { i, line -> Text("${i + 1}. $line") }
             }
         },
         confirmButton = { TextButton({ shown = 0 }) { Text(tr("Tutup", "Close")) } }

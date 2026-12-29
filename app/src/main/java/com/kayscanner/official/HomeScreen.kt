@@ -181,6 +181,7 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
     var favorite by remember { mutableStateOf(false) }
     var folderName by remember { mutableStateOf("") }
     val newTool = Tool(tr("Buat Baru", "New"), ready, R.drawable.ic_add) { creating = true }
+    val english = tr("id", "en") == "en"
     if (creating) AlertDialog(
         onDismissRequest = { creating = false }, confirmButton = {},
         text = {
@@ -190,7 +191,7 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
                     val file = newFile(context, "Lembar", "xlsx")
                     writeSheet(file, emptyMap()); onOpen(file)
                 }) { Text("Spreadsheet (XLSX)") }
-                templates.forEach { (title, body) ->
+                templates(english).forEach { (title, body) ->
                     TextButton({
                         creating = false
                         val file = newFile(context, title, "docx")

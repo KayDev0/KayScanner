@@ -81,7 +81,7 @@ class MainActivity : FragmentActivity() {
             val result = runCatching { importPdf(this, uri) }
             runOnUiThread {
                 result.onSuccess { incoming = it.path }
-                    .onFailure { android.widget.Toast.makeText(this, "Gagal membuka file", android.widget.Toast.LENGTH_LONG).show() }
+                    .onFailure { android.widget.Toast.makeText(this, say(this, "Gagal membuka file", "Could not open the file"), android.widget.Toast.LENGTH_LONG).show() }
             }
         }
     }
@@ -154,12 +154,13 @@ class MainActivity : FragmentActivity() {
                         val path = incoming ?: return@LaunchedEffect
                         // Jangan tinggalkan editor yang mungkin belum disimpan
                         val editing = route.startsWith("/") && !route.endsWith(".pdf", true)
-                        if (editing) android.widget.Toast.makeText(this@MainActivity, "Tersimpan di Beranda", android.widget.Toast.LENGTH_LONG).show()
+                        if (editing) android.widget.Toast.makeText(this@MainActivity, say(this@MainActivity, "Tersimpan di Beranda", "Saved to Home"), android.widget.Toast.LENGTH_LONG).show()
                         else route = path
                         incoming = null
                     }
                     BackHandler(route != "home") { route = "home" }
                     val screen = if (splash) "splash" else if (!Prefs.welcomed) "welcome" else route
+                    CompositionLocalProvider(LocalContentColor provides ink) {
                     AnimatedContent(screen, transitionSpec = {
                         (fadeIn(tween(250)) + slideInVertically(tween(300)) { it / 12 }) togetherWith fadeOut(tween(150))
                     }, label = "screen") { target ->
@@ -176,6 +177,7 @@ class MainActivity : FragmentActivity() {
                                 else EditorScreen(file, online) { route = "home" }
                             }
                         }
+                    }
                     }
                     // Lapisan kunci di atas konten, supaya hasil pemilih file tidak hilang
                     if (locked) Surface(Modifier.fillMaxSize(), color = back) {

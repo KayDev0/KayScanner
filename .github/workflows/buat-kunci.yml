@@ -1,0 +1,22 @@
+name: Buat Kunci
+on: workflow_dispatch
+jobs:
+  key:
+    if: github.event.repository.private
+    runs-on: ubuntu-latest
+    steps:
+      - name: Buat kunci tanda tangan
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          test ${#KEYSTORE_PASSWORD} -ge 8 || { echo "Isi secret KEYSTORE_PASSWORD, minimal 8 karakter"; exit 1; }
+          keytool -genkeypair -storetype PKCS12 -keystore kayscanner.p12 -alias kayscanner -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=KayDev Team" -storepass:env KEYSTORE_PASSWORD -keypass:env KEYSTORE_PASSWORD
+          base64 -w0 kayscanner.p12 > KEYSTORE_BASE64.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kunci-kayscanner
+          path: |
+            kayscanner.p12
+            KEYSTORE_BASE64.txt
+          retention-days: 1
