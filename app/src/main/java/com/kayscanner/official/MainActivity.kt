@@ -112,6 +112,7 @@ class MainActivity : FragmentActivity() {
         Prefs.load(this)
         locked = Prefs.lock
         migrate(this)
+        File(cacheDir, "view").deleteRecursively()
         purgeTrash(this)
         if (savedInstanceState == null) receive(intent)
         scheduleReminder(this)

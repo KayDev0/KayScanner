@@ -57,9 +57,16 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
     val locked by produceState(false, file, version) {
         value = withContext(Dispatchers.IO) { isLocked(file) }
     }
-    val shown by produceState<Pair<Bitmap, Int>?>(null, file, index, version, before) {
+    var problem by remember(file) { mutableStateOf<Throwable?>(null) }
+    var opened by remember(file) { mutableStateOf<File?>(null) }
+    var removing by remember { mutableStateOf(false) }
+    // Salinan sementara dihapus saat keluar dari dokumen
+    DisposableEffect(file) { onDispose { File(context.cacheDir, "view/${file.name}").delete() } }
+    var slow by remember(file) { mutableStateOf(false) }
+    LaunchedEffect(file) { kotlinx.coroutines.delay(2500); slow = true }
+    val shown by produceState<Pair<Bitmap, Int>?>(null, file, index, version, before, opened) {
         value = withContext(Dispatchers.IO) { runCatching {
-                val source = if (before) original(context, file) else file
+                val source = if (before) original(context, file) else opened ?: file
                 render(source, index.coerceAtMost(render(source, 0, 100).second - 1), 1800)
             }.getOrNull() }
     }
@@ -279,15 +286,39 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                     Image(it.first.asImageBitmap(), file.name, Modifier.fillMaxSize().graphicsLayer(scaleX = zoom, scaleY = zoom, translationX = pan.x, translationY = pan.y), colorFilter = if (night) ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
                         -1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f))) else null)
                 }
-                    ?: if (locked && !before) Column(Modifier.align(Alignment.Center), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+                    ?: if (!before && (locked || problem != null || slow)) {
                     var password by remember { mutableStateOf("") }
-                    Text(tr("PDF ini terkunci sandi", "This PDF is password protected"), style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(password, { password = it }, singleLine = true, label = { Text(tr("Sandi", "Password")) },
+                    var note by remember { mutableStateOf("") }
+                    val wrong = tr("Sandi salah", "Wrong password")
+                    var popup by remember { mutableStateOf(true) }
+                    Button({ popup = true }, Modifier.align(Alignment.Center)) { Text(tr("Masukkan sandi", "Enter password")) }
+                    if (popup) AlertDialog(
+                        onDismissRequest = { popup = false },
+                        title = { Text(tr("PDF terkunci", "Locked PDF")) },
+                        dismissButton = { TextButton({ popup = false }) { Text(tr("Tutup", "Close")) } },
+                        text = {
+                    Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+                    Text(tr("Masukkan sandi untuk membuka file ini.", "Enter the password to open this file."))
+                    OutlinedTextField(password, { password = it; note = "" }, singleLine = true, label = { Text(tr("Sandi", "Password")) },
                         visualTransformation = PasswordVisualTransformation())
-                    Button({ work { unlock(context, file, password) } }, enabled = password.isNotEmpty() && !busy) {
-                        Text(tr("Buka sandi", "Unlock"))
+                    if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.error)
+                    problem?.let { Text("${it.javaClass.simpleName}: ${it.message}", style = MaterialTheme.typography.labelSmall) }
                     }
-                    Text(tr("Kalau muncul Gagal, periksa sandinya.", "If it fails, check the password."), style = MaterialTheme.typography.bodySmall)
+                        },
+                        confirmButton = {
+                    Button(onClick = {
+                        busy = true
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) { runCatching { unlock(context, file, password) } }
+                            busy = false
+                            result.onSuccess { opened = it }.onFailure {
+                                note = if (it is com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) wrong
+                                    else "${it.javaClass.simpleName}: ${it.message}"
+                            }
+                        }
+                    }, enabled = password.isNotEmpty() && !busy) { Text(tr("Buka sandi", "Unlock")) }
+                        }
+                    )
                 } else Text(tr("Memuat...", "Loading..."))
             }
             val count = shown?.second ?: 0
@@ -317,7 +348,7 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
             val tools = listOf(
                 Tool(tr("Baca teks", "Read text"), page, R.drawable.ic_ocr) { shown?.let { read(it.first) } },
                 Tool(tr("Tanda tangani", "Sign"), page, R.drawable.ic_sign) {
-                    val signature = runCatching { SignatureStore.load(context) }.getOrNull()
+                    val signature = runCatching { SignatureStore.load(context) }.onSuccess { problem = null }.onFailure { problem = it }.getOrNull()
                     placing = signature ?: textBitmap(java.text.DateFormat.getDateInstance().format(java.util.Date()))
                 },
                 Tool(tr("Isi formulir", "Fill form"), page, R.drawable.ic_file) { openForm() },
@@ -350,8 +381,30 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                 Tool("Bookmark (${marks.size})", true, R.drawable.ic_file) { showMarks = true },
                 Tool(if (night) tr("Mode terang", "Light") else tr("Mode malam", "Night"), true, R.drawable.ic_water) { night = !night }
             )
-            ToolGrid(listOf(tools[1], tools[0], tools.first { it.icon == R.drawable.ic_send },
-                Tool(tr("Lainnya", "More"), true, R.drawable.ic_tools) { more = true }), Modifier.height(80.dp), 4)
+            val temporary = opened
+            if (temporary != null) Text(tr("Dibuka sementara. File tetap terkunci.", "Opened temporarily. The file stays locked."), style = MaterialTheme.typography.labelSmall)
+            val share = tools.first { it.icon == R.drawable.ic_send }
+            ToolGrid(
+                if (temporary == null) listOf(tools[1], tools[0], share, Tool(tr("Lainnya", "More"), true, R.drawable.ic_tools) { more = true })
+                else listOf(tools[0], share,
+                    Tool(tr("Hapus sandi", "Remove password"), online && !busy, R.drawable.ic_lock) { removing = true },
+                    Tool(if (night) tr("Mode terang", "Light") else tr("Mode malam", "Night"), true, R.drawable.ic_water) { night = !night }),
+                Modifier.height(80.dp), 4)
+            if (removing && temporary != null) AlertDialog(
+                onDismissRequest = { removing = false },
+                title = { Text(tr("Hapus sandi permanen?", "Remove the password permanently?")) },
+                text = { Text(tr("Setelah ini file bisa dibuka tanpa sandi.", "The file will then open without a password.")) },
+                confirmButton = { TextButton({
+                    removing = false
+                    work {
+                        val copy = File(context.cacheDir, "permanent.pdf")
+                        temporary.copyTo(copy, overwrite = true)
+                        commit(context, file, copy)
+                        opened = null
+                    }
+                }) { Text("OK") } },
+                dismissButton = { TextButton({ removing = false }) { Text(tr("Batal", "Cancel")) } }
+            )
             if (more) AlertDialog(
                 onDismissRequest = { more = false },
                 confirmButton = { TextButton({ more = false }) { Text(tr("Tutup", "Close")) } },

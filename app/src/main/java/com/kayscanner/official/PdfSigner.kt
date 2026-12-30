@@ -360,16 +360,17 @@ fun isLocked(source: File): Boolean = try {
     PDDocument.load(source).use { false }
 } catch (e: com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) {
     true
-} catch (e: Exception) {
+} catch (e: Throwable) {
     false
 }
 
-// Hanya bisa dengan sandi yang benar. Versi terkunci tetap tersimpan sebagai versi asli.
-fun unlock(context: Context, source: File, password: String) {
-    val temp = File(context.cacheDir, "unlock.pdf")
+// Membuka salinan sementara untuk dilihat. File asli tidak diubah dan tetap terkunci.
+fun unlock(context: Context, source: File, password: String): File {
+    val temp = File(context.cacheDir, "view/${source.name}")
+    temp.parentFile?.mkdirs()
     PDDocument.load(source, password).use {
         it.isAllSecurityToBeRemoved = true
         it.save(temp)
     }
-    commit(context, source, temp)
+    return temp
 }
