@@ -15,7 +15,12 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 object SignatureStore {
-    private fun file(context: Context) = File(context.filesDir, "signature.enc")
+    private fun folder(context: Context) = File(context.filesDir, "signs").apply {
+        mkdirs()
+        val old = File(context.filesDir, "signature.enc")
+        if (old.exists()) old.renameTo(File(this, "1.enc"))
+    }
+    fun all(context: Context): List<File> = folder(context).listFiles()?.sortedBy { it.name }.orEmpty()
 
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -47,7 +52,7 @@ object SignatureStore {
         val png = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.PNG, 100, png)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
-        file(context).writeBytes(cipher.iv + cipher.doFinal(png.toByteArray()))
+        File(folder(context), "${System.currentTimeMillis()}.enc").writeBytes(cipher.iv + cipher.doFinal(png.toByteArray()))
     }
 
     fun typed(name: String, ink: Int): Bitmap {
@@ -80,9 +85,9 @@ object SignatureStore {
         return Bitmap.createBitmap(pixels, source.width, source.height, Bitmap.Config.ARGB_8888)
     }
 
-    fun load(context: Context): Bitmap? {
-        if (!file(context).exists()) return null
-        val data = file(context).readBytes()
+    fun load(context: Context, source: File? = all(context).lastOrNull()): Bitmap? {
+        if (source == null || !source.exists()) return null
+        val data = source.readBytes()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data, 0, 12))
         val png = cipher.doFinal(data, 12, data.size - 12)

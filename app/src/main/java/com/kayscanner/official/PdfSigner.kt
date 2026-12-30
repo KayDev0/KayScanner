@@ -204,8 +204,11 @@ private fun stamp(document: PDDocument, i: Int, bitmap: Bitmap, scale: Float, op
     }
 }
 
-fun signPdf(context: Context, source: File, i: Int, signature: Bitmap, fx: Float, fy: Float, scale: Float) =
-    edit(context, source) { stamp(it, i, signature, scale, 1f, fx, fy) }
+fun signPdf(context: Context, source: File, i: Int, signature: Bitmap, fx: Float, fy: Float, scale: Float, all: Boolean = false) =
+    edit(context, source) { document ->
+        val pages = if (all) 0 until document.numberOfPages else i..i
+        for (page in pages) stamp(document, page, signature, scale, 1f, fx, fy)
+    }
 
 fun textBitmap(text: String): Bitmap {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 120f; color = Color.RED }

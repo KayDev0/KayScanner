@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -18,13 +20,35 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun PlaceSignature(page: Bitmap, signature: Bitmap, onCancel: () -> Unit, onPlace: (Float, Float, Float) -> Unit) {
+fun PlaceSignature(page: Bitmap, signature: Bitmap, onCancel: () -> Unit, onPick: (Bitmap) -> Unit, onPlace: (Float, Float, Float, Boolean) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var everyPage by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(SignatureStore.all(context)) }
+    var current by remember { mutableStateOf(saved.lastOrNull()) }
+    var words by remember { mutableStateOf("") }
     var fx by remember { mutableFloatStateOf(0.7f) }
     var fy by remember { mutableFloatStateOf(0.8f) }
     var scale by remember { mutableFloatStateOf(0.3f) }
     BackHandler { onCancel() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), Arrangement.spacedBy(12.dp)) {
         Text(tr("Ketuk atau geser ke tempat tanda tangan", "Tap or drag to place the signature"))
+        Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
+            saved.forEachIndexed { i, item ->
+                FilterChip(current == item, {
+                    runCatching { SignatureStore.load(context, item) }.getOrNull()?.let { current = item; onPick(it) }
+                }, { Text("TTD ${i + 1}") })
+            }
+            AssistChip({
+                current = null
+                onPick(textBitmap(java.text.DateFormat.getDateInstance().format(java.util.Date())))
+            }, { Text(tr("Tanggal", "Date")) })
+            current?.let { item -> AssistChip({ item.delete(); saved = SignatureStore.all(context); current = null }, { Text(tr("Hapus TTD", "Delete")) }) }
+        }
+        OutlinedTextField(words, {
+            words = it.take(30)
+            if (words.isNotBlank()) { current = null; onPick(textBitmap(words)) }
+        }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(tr("Stempel teks (nama toko, paraf)", "Text stamp")) })
+        FilterChip(everyPage, { everyPage = !everyPage }, { Text(tr("Semua halaman", "All pages")) })
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val ratio = page.width.toFloat() / page.height
             val width = minOf(maxWidth, maxHeight * ratio)
@@ -67,7 +91,7 @@ fun PlaceSignature(page: Bitmap, signature: Bitmap, onCancel: () -> Unit, onPlac
         Slider(scale, { scale = it }, valueRange = 0.15f..0.6f)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onCancel, Modifier.weight(1f)) { Text(tr("Batal", "Cancel")) }
-            Button({ onPlace(fx, fy, scale) }, Modifier.weight(1f)) { Text(tr("Tempel", "Apply")) }
+            Button({ onPlace(fx, fy, scale, everyPage) }, Modifier.weight(1f)) { Text(tr("Tempel", "Apply")) }
         }
     }
 }

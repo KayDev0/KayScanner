@@ -199,12 +199,22 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
         }
         return
     }
+    var arranging by remember { mutableStateOf(false) }
+    var redacting by remember { mutableStateOf(false) }
+    if (arranging) {
+        Organizer(file, { arranging = false }) { order -> arranging = false; work { arrange(context, file, order) } }
+        return
+    }
+    if (redacting) {
+        Redact(file, index, { redacting = false }) { boxes -> redacting = false; work(savedFile) { redact(context, file, boxes) } }
+        return
+    }
     val signing = placing
     val current = shown
     if (signing != null && current != null) {
-        PlaceSignature(current.first, signing, { placing = null }) { fx, fy, scale ->
+        PlaceSignature(current.first, signing, { placing = null }, { placing = it }) { fx, fy, scale, all ->
             placing = null
-            work { signPdf(context, file, index, signing, fx, fy, scale) }
+            work { signPdf(context, file, index, signing, fx, fy, scale, all) }
         }
         return
     }
@@ -256,9 +266,11 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                 Tool(tr("Baca teks", "Read text"), page, R.drawable.ic_ocr) { shown?.let { read(it.first) } },
                 Tool(tr("Tanda tangani", "Sign"), page, R.drawable.ic_sign) {
                     val signature = runCatching { SignatureStore.load(context) }.getOrNull()
-                    if (signature == null) message(noSign) else placing = signature
+                    placing = signature ?: textBitmap(java.text.DateFormat.getDateInstance().format(java.util.Date()))
                 },
                 Tool(tr("Isi formulir", "Fill form"), page, R.drawable.ic_file) { openForm() },
+                Tool(tr("Atur halaman", "Organize"), page, R.drawable.ic_tools) { arranging = true },
+                Tool(tr("Sensor data", "Redact"), page, R.drawable.ic_shield) { redacting = true },
                 Tool("Watermark", page, R.drawable.ic_water) { marking = true },
                 Tool(tr("Bisa dicari", "Searchable"), page, R.drawable.ic_search) { work { makeSearchable(context, file) } },
                 Tool(tr("Putar halaman", "Rotate page"), page, R.drawable.ic_rotate) { work { rotate(context, file, index) } },

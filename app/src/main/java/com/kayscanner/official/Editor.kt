@@ -134,6 +134,11 @@ fun EditorScreen(file: File, online: Boolean, onBack: () -> Unit) {
         Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding().padding(horizontal = 8.dp)) {
             DocBar(file.name, { leave() }, online, original(context, file).exists(), { export.launch(file.name) },
                 { if (trash(context, file)) onBack() }, { revert(context, file); onBack() })
+            val made = tr("PDF dibuat, ada di Beranda", "PDF created, see Home")
+            if (online && !viewOnly && original != null) TextButton({
+                val ok = runCatching { textToPdf(context, file.nameWithoutExtension, text) }.isSuccess
+                Toast.makeText(context, if (ok) made else failed, Toast.LENGTH_SHORT).show()
+            }) { Text(tr("Jadikan PDF", "Make PDF")) }
             OutlinedTextField(field, { field = it }, Modifier.fillMaxWidth().weight(1f), shape = MaterialTheme.shapes.large,
                 textStyle = (if (docx) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium.copy(
                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)).copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),

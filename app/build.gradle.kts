@@ -10,7 +10,7 @@ android {
         applicationId = "com.kayscanner.official"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
+        versionCode = 17
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         versionName = "0.4.0"
     }

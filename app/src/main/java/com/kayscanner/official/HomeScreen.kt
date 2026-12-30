@@ -149,6 +149,8 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
         )
     }
     val ready = online && !busy
+    var invoicing by remember { mutableStateOf(false) }
+    if (invoicing) InvoiceDialog({ invoicing = false }) { invoicing = false; docs = documents(context); onOpen(it) }
     val needTwo = tr("Butuh minimal 2 PDF", "Needs at least 2 PDFs")
     var scanned by remember { mutableStateOf<String?>(null) }
     scanned?.let { TextDialog(it) { scanned = null; docs = documents(context) } }
@@ -358,6 +360,7 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
             }
             if (tab == 2) ToolGrid(listOf(
                 importPdfTool, imageTool, signTool, newTool,
+                Tool(tr("Invoice / Kuitansi", "Invoice"), ready, R.drawable.ic_file) { invoicing = true },
                 Tool(tr("Pindai QR", "Scan QR"), ready, R.drawable.ic_qr) {
                     GmsBarcodeScanning.getClient(context).startScan()
                         .addOnSuccessListener { scanned = it.rawValue }
