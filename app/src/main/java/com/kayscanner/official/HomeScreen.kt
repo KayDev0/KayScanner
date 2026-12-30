@@ -61,9 +61,9 @@ fun tr(id: String, en: String): String =
 class Tool(val label: String, val enabled: Boolean, val icon: Int = R.drawable.ic_tools, val run: () -> Unit)
 
 @Composable
-fun ToolGrid(tools: List<Tool>, modifier: Modifier = Modifier) {
+fun ToolGrid(tools: List<Tool>, modifier: Modifier = Modifier, columns: Int = 3) {
     LazyVerticalGrid(
-        GridCells.Fixed(3), modifier,
+        GridCells.Fixed(columns), modifier,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -101,9 +101,27 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
             busy = false
         }
     }
+    var naming by remember { mutableStateOf<File?>(null) }
+    naming?.let { file ->
+        var name by remember(file) { mutableStateOf(file.nameWithoutExtension) }
+        AlertDialog(
+            onDismissRequest = { naming = null },
+            title = { Text(tr("Nama dokumen", "Document name")) },
+            text = { OutlinedTextField(name, { name = it.replace("/", "-").take(60) }, singleLine = true) },
+            confirmButton = { TextButton({
+                if (name.isNotBlank() && name != file.nameWithoutExtension) moveDoc(context, file, free(file.parentFile!!, name.trim(), "pdf"))
+                naming = null; docs = documents(context)
+            }) { Text(tr("Simpan", "Save")) } }
+        )
+    }
     val scanner = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         val pdf = GmsDocumentScanningResult.fromActivityResultIntent(it.data)?.pdf
-        if (it.resultCode == Activity.RESULT_OK && pdf != null) work { importPdf(context, pdf.uri) }
+        if (it.resultCode == Activity.RESULT_OK && pdf != null) work {
+            val scanned = importPdf(context, pdf.uri)
+            val name = "Scan " + java.text.SimpleDateFormat("yyyy-MM-dd HH.mm", java.util.Locale.US).format(java.util.Date())
+            val target = free(scanned.parentFile!!, name, "pdf")
+            if (moveDoc(context, scanned, target)) naming = target
+        }
     }
     val pickPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) work { uris.forEach { importPdf(context, it) } }
@@ -391,14 +409,29 @@ fun Modifier.glass(): Modifier = if (Prefs.concept == 2) {
 
 @Composable
 fun Thumbnail(file: File) {
+    val context = LocalContext.current
+    var locked by remember(file.path, file.lastModified()) { mutableStateOf(false) }
     val picture by produceState<android.graphics.Bitmap?>(null, file.path, file.lastModified()) {
         value = withContext(Dispatchers.IO) {
-            if (file.extension.lowercase() != "pdf") null else runCatching { render(file, 0, 144).first }.getOrNull()
+            if (file.extension.lowercase() != "pdf") return@withContext null
+            val cache = File(context.cacheDir, "thumbs/${file.path.hashCode()}_${file.lastModified()}.png")
+            android.graphics.BitmapFactory.decodeFile(cache.path) ?: try {
+                render(file, 0, 144).first.also { bitmap ->
+                    cache.parentFile?.mkdirs()
+                    cache.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                }
+            } catch (e: SecurityException) {
+                locked = true
+                null
+            } catch (e: Exception) {
+                null
+            }
         }
     }
     Box(Modifier.size(48.dp, 64.dp).background(Color.White, RoundedCornerShape(6.dp)).border(1.dp, Color.LightGray, RoundedCornerShape(6.dp)), Alignment.Center) {
         val image = picture
-        if (image != null) androidx.compose.foundation.Image(image.asImageBitmap(), null, Modifier.fillMaxSize(),
+        if (locked) Icon(painterResource(R.drawable.ic_lock), tr("Terkunci", "Locked"), tint = Color(0xFF4560F0))
+        else if (image != null) androidx.compose.foundation.Image(image.asImageBitmap(), null, Modifier.fillMaxSize(),
             contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.TopCenter)
         else Text(file.extension.uppercase(), color = Color(0xFF4560F0), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
     }

@@ -179,6 +179,7 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                     }
+                    ProgressDialog()
                     // Lapisan kunci di atas konten, supaya hasil pemilih file tidak hilang
                     if (locked) Surface(Modifier.fillMaxSize(), color = back) {
                         Box(contentAlignment = Alignment.Center) {

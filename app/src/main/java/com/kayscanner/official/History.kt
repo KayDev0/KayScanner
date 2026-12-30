@@ -45,7 +45,7 @@ fun moveDoc(c: Context, from: File, to: File): Boolean {
     if (from.name != to.name) {
         val store = meta(c)
         val edit = store.edit()
-        listOf("fav:", "tag:", "text:", "bm:").forEach { key ->
+        listOf("fav:", "tag:", "text:", "bm:", "src:").forEach { key ->
             when (val value = store.all[key + from.name]) {
                 is Boolean -> edit.putBoolean(key + to.name, value)
                 is String -> edit.putString(key + to.name, value)

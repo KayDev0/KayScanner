@@ -188,6 +188,7 @@ fun redact(context: Context, source: File, boxes: Map<Int, List<RectF>>): File {
     PDDocument().use { out ->
         val count = render(source, 0, 50).second
         for (i in 0 until count) {
+            Progress.step(i, count)
             val bitmap = render(source, i, 1600).first
             val canvas = Canvas(bitmap)
             val black = Paint().apply { color = Color.BLACK }

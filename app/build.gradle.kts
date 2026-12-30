@@ -10,9 +10,9 @@ android {
         applicationId = "com.kayscanner.official"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
+        versionCode = 19
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-        versionName = "0.4.0"
+        versionName = "0.6.0"
     }
     buildFeatures { compose = true }
     val keystore = System.getenv("KEYSTORE_FILE")

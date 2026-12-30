@@ -16,6 +16,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import java.io.File
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.foundation.rememberScrollState
@@ -42,10 +54,13 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
     var confirmRevert by remember { mutableStateOf(false) }
     var placing by remember { mutableStateOf<Bitmap?>(null) }
     var busy by remember { mutableStateOf(false) }
+    val locked by produceState(false, file, version) {
+        value = withContext(Dispatchers.IO) { isLocked(file) }
+    }
     val shown by produceState<Pair<Bitmap, Int>?>(null, file, index, version, before) {
         value = withContext(Dispatchers.IO) { runCatching {
                 val source = if (before) original(context, file) else file
-                render(source, index.coerceAtMost(render(source, 0, 100).second - 1))
+                render(source, index.coerceAtMost(render(source, 0, 100).second - 1), 1800)
             }.getOrNull() }
     }
     fun toast(id: Int) = Toast.makeText(context, id, Toast.LENGTH_SHORT).show()
@@ -59,9 +74,12 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
         busy = true
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching(block) }
-            message(if (result.isSuccess) success else failed)
+            if (!Progress.cancelled) message(if (result.isSuccess) success else failed)
             if (result.isSuccess) notifyDone(context, success)
             busy = false
+            val stopped = Progress.cancelled
+            Progress.reset()
+            if (stopped) return@launch
             val output = result.getOrNull() as? File
             if (output != null && output != file) onOpen(output)
             else {
@@ -223,12 +241,54 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
         Column(Modifier.padding(padding).padding(16.dp).fillMaxSize(), Arrangement.spacedBy(8.dp)) {
             Text(file.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
             TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            val pages = shown?.second ?: 0
+            var zoom by remember(index) { mutableFloatStateOf(1f) }
+            var pan by remember(index) { mutableStateOf(Offset.Zero) }
+            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                .pointerInput(index) {
+                    detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 2.5f; pan = Offset.Zero })
+                }
+                .pointerInput(index, pages) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var swipe = Offset.Zero
+                        var pinched = false
+                        do {
+                            val event = awaitPointerEvent()
+                            if (event.changes.size > 1) pinched = true
+                            zoom = (zoom * event.calculateZoom()).coerceIn(1f, 5f)
+                            val move = event.calculatePan()
+                            if (zoom > 1f) {
+                                val x = size.width * (zoom - 1) / 2
+                                val y = size.height * (zoom - 1) / 2
+                                pan = Offset((pan.x + move.x).coerceIn(-x, x), (pan.y + move.y).coerceIn(-y, y))
+                            } else {
+                                pan = Offset.Zero
+                                swipe += move
+                            }
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        } while (event.changes.any { it.pressed })
+                        // Geser ke atas atau kiri untuk halaman berikutnya
+                        val main = if (kotlin.math.abs(swipe.x) > kotlin.math.abs(swipe.y)) swipe.x else swipe.y
+                        if (!pinched && zoom == 1f && kotlin.math.abs(main) > 150f) {
+                            if (main < 0 && index < pages - 1) index++ else if (main > 0 && index > 0) index--
+                        }
+                    }
+                }) {
                 shown?.let {
-                    Image(it.first.asImageBitmap(), file.name, Modifier.fillMaxSize(), colorFilter = if (night) ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+                    Image(it.first.asImageBitmap(), file.name, Modifier.fillMaxSize().graphicsLayer(scaleX = zoom, scaleY = zoom, translationX = pan.x, translationY = pan.y), colorFilter = if (night) ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
                         -1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f))) else null)
                 }
-                    ?: Text(tr("Memuat... File bersandi tidak bisa ditampilkan.", "Loading... Locked files cannot be shown."))
+                    ?: if (locked && !before) Column(Modifier.align(Alignment.Center), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+                    var password by remember { mutableStateOf("") }
+                    Text(tr("PDF ini terkunci sandi", "This PDF is password protected"), style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(password, { password = it }, singleLine = true, label = { Text(tr("Sandi", "Password")) },
+                        visualTransformation = PasswordVisualTransformation())
+                    Button({ work { unlock(context, file, password) } }, enabled = password.isNotEmpty() && !busy) {
+                        Text(tr("Buka sandi", "Unlock"))
+                    }
+                    Text(tr("Kalau muncul Gagal, periksa sandinya.", "If it fails, check the password."), style = MaterialTheme.typography.bodySmall)
+                } else Text(tr("Memuat...", "Loading..."))
             }
             val count = shown?.second ?: 0
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -250,19 +310,11 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                 confirmButton = { TextButton({ confirmRevert = false; before = false; work { revert(context, file) } }) { Text("OK") } },
                 dismissButton = { TextButton({ confirmRevert = false }) { Text(tr("Batal", "Cancel")) } }
             )
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                TextButton({
-                    marks = if ("$index" in marks) marks - "$index" else marks + "$index"
-                    meta(context).edit().putStringSet("bm:${file.name}", marks).apply()
-                }) { Text(if ("$index" in marks) tr("Hapus tanda", "Unmark") else tr("Tandai", "Bookmark")) }
-                TextButton({ showMarks = true }) { Text("Bookmark (${marks.size})") }
-                TextButton({ night = !night }) { Text(if (night) tr("Mode terang", "Light") else tr("Mode malam", "Night")) }
-            }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             val any = online && !busy && !before
             val page = any && count > 0
             fun open(kind: String) { input = ""; ask = kind }
-            ToolGrid(listOf(
+            val tools = listOf(
                 Tool(tr("Baca teks", "Read text"), page, R.drawable.ic_ocr) { shown?.let { read(it.first) } },
                 Tool(tr("Tanda tangani", "Sign"), page, R.drawable.ic_sign) {
                     val signature = runCatching { SignatureStore.load(context) }.getOrNull()
@@ -287,7 +339,26 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                 Tool(tr("Simpan ke HP", "Save to phone"), any, R.drawable.ic_imp) { export.launch(file.name) },
                 Tool(tr("Ubah nama", "Rename"), any, R.drawable.ic_pen) { open("name") },
                 Tool(tr("Hapus file", "Delete file"), any, R.drawable.ic_trash) { open("delete") }
-            ), Modifier.height(232.dp))
+            )
+            var more by remember { mutableStateOf(false) }
+            val marked = "$index" in marks
+            val extra = tools.filterIndexed { i, t -> i > 1 && t.icon != R.drawable.ic_send } + listOf(
+                Tool(if (marked) tr("Hapus tanda", "Unmark") else tr("Tandai halaman", "Bookmark page"), count > 0, R.drawable.ic_add) {
+                    marks = if (marked) marks - "$index" else marks + "$index"
+                    meta(context).edit().putStringSet("bm:${file.name}", marks).apply()
+                },
+                Tool("Bookmark (${marks.size})", true, R.drawable.ic_file) { showMarks = true },
+                Tool(if (night) tr("Mode terang", "Light") else tr("Mode malam", "Night"), true, R.drawable.ic_water) { night = !night }
+            )
+            ToolGrid(listOf(tools[1], tools[0], tools.first { it.icon == R.drawable.ic_send },
+                Tool(tr("Lainnya", "More"), true, R.drawable.ic_tools) { more = true }), Modifier.height(80.dp), 4)
+            if (more) AlertDialog(
+                onDismissRequest = { more = false },
+                confirmButton = { TextButton({ more = false }) { Text(tr("Tutup", "Close")) } },
+                text = {
+                    ToolGrid(extra.map { t -> Tool(t.label, t.enabled, t.icon) { more = false; t.run() } }, Modifier.height(440.dp))
+                }
+            )
         }
     }
 }

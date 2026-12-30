@@ -63,8 +63,19 @@ fun importPdf(context: Context, uri: Uri): File {
         else -> "pdf"
     }
     val ext = name.substringAfterLast('.', byType).lowercase()
+    val temp = File(context.cacheDir, "import.tmp")
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    context.contentResolver.openInputStream(uri)!!.use { input ->
+        java.security.DigestInputStream(input, digest).use { stream -> temp.outputStream().use { stream.copyTo(it) } }
+    }
+    val hash = digest.digest().joinToString("") { "%02x".format(it) }
+    documents(context).firstOrNull {
+        meta(context).getString("src:${it.name}", null) == hash || (it.length() == temp.length() && it.readBytes().contentEquals(temp.readBytes()))
+    }?.let { temp.delete(); return it }
     val target = newFile(context, name.substringBeforeLast('.'), ext)
-    context.contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { input.copyTo(it) } }
+    temp.copyTo(target, overwrite = true)
+    temp.delete()
+    meta(context).edit().putString("src:${target.name}", hash).apply()
     return target
 }
 
@@ -157,6 +168,7 @@ fun compress(context: Context, source: File, width: Int = 1000, quality: Float =
     PDDocument().use { out ->
         val count = render(source, 0, 100).second
         for (i in 0 until count) {
+            Progress.step(i, count)
             val bitmap = render(source, i, width).first
             val box = PDRectangle(595f, 595f * bitmap.height / bitmap.width)
             val page = PDPage(box)
@@ -243,6 +255,7 @@ fun makeSearchable(context: Context, source: File): File {
     val all = StringBuilder()
     val target = edit(context, source) { document ->
         for (i in 0 until document.numberOfPages) {
+            Progress.step(i, document.numberOfPages)
             val bitmap = render(source, i, 1600).first
             val result = Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)))
             all.appendLine(result.text)
@@ -303,7 +316,7 @@ fun movePage(context: Context, source: File, i: Int, target: Int) = edit(context
 
 fun splitAll(context: Context, source: File) {
     val count = render(source, 0, 100).second
-    for (i in 0 until count) extractPage(context, source, i)
+    for (i in 0 until count) { Progress.step(i, count); extractPage(context, source, i) }
 }
 
 fun toImages(context: Context, source: File, tree: Uri) {
@@ -312,6 +325,7 @@ fun toImages(context: Context, source: File, tree: Uri) {
         tree, android.provider.DocumentsContract.getTreeDocumentId(tree))
     val count = render(source, 0, 100).second
     for (i in 0 until count) {
+        Progress.step(i, count)
         val target = android.provider.DocumentsContract.createDocument(
             resolver, folder, "image/jpeg", "${source.nameWithoutExtension}_${i + 1}.jpg")!!
         resolver.openOutputStream(target)!!.use { render(source, i, 1600).first.compress(Bitmap.CompressFormat.JPEG, 90, it) }
@@ -340,4 +354,22 @@ fun idCard(context: Context, uris: List<Uri>) {
         pdf.finishPage(page)
         newFile(context, "Kartu").outputStream().use { pdf.writeTo(it) }
     } finally { pdf.close() }
+}
+
+fun isLocked(source: File): Boolean = try {
+    PDDocument.load(source).use { false }
+} catch (e: com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) {
+    true
+} catch (e: Exception) {
+    false
+}
+
+// Hanya bisa dengan sandi yang benar. Versi terkunci tetap tersimpan sebagai versi asli.
+fun unlock(context: Context, source: File, password: String) {
+    val temp = File(context.cacheDir, "unlock.pdf")
+    PDDocument.load(source, password).use {
+        it.isAllSecurityToBeRemoved = true
+        it.save(temp)
+    }
+    commit(context, source, temp)
 }
