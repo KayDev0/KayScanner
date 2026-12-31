@@ -158,6 +158,8 @@ fun protect(context: Context, source: File, password: String) = edit(context, so
 
 fun lockDocument(context: Context, source: File, password: String) {
     protect(context, source, password)
+    File(context.cacheDir, "thumbs").deleteRecursively()
+    File(context.cacheDir, "view").deleteRecursively()
     dropHistory(context, source)
     meta(context).edit().remove("text:${source.name}").apply()
 }
@@ -366,9 +368,22 @@ fun isLocked(source: File): Boolean = try {
 
 // Membuka salinan sementara untuk dilihat. File asli tidak diubah dan tetap terkunci.
 fun unlock(context: Context, source: File, password: String): File {
+    // PdfBox mengabaikan sandi pada file tanpa sandi, jadi periksa dulu bahwa file memang terkunci
+    require(password.isNotEmpty() && isLocked(source)) { "File ini tidak memakai sandi" }
     val temp = File(context.cacheDir, "view/${source.name}")
     temp.parentFile?.mkdirs()
     PDDocument.load(source, password).use {
+        it.isAllSecurityToBeRemoved = true
+        it.save(temp)
+    }
+    return temp
+}
+
+// Untuk file yang terenkripsi tetapi memang bisa dibuka tanpa sandi. File bersandi akan ditolak.
+fun plainCopy(context: Context, source: File): File {
+    val temp = File(context.cacheDir, "view/${source.name}")
+    temp.parentFile?.mkdirs()
+    PDDocument.load(source).use {
         it.isAllSecurityToBeRemoved = true
         it.save(temp)
     }

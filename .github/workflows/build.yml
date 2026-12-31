@@ -16,10 +16,24 @@ jobs:
         if: hashFiles('kayscanner.p12') != ''
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: KEYSTORE_FILE="$GITHUB_WORKSPACE/kayscanner.p12" gradle :app:assembleRelease --stacktrace
+        run: |
+          set -o pipefail
+          KEYSTORE_FILE="$GITHUB_WORKSPACE/kayscanner.p12" gradle :app:assembleRelease 2>&1 | tee build.log
       - name: Build debug (belum ada kunci)
         if: hashFiles('kayscanner.p12') == ''
-        run: gradle :app:assembleDebug --stacktrace
+        run: |
+          set -o pipefail
+          gradle :app:assembleDebug 2>&1 | tee build.log
+      - name: Penyebab gagal
+        if: failure()
+        run: |
+          {
+            echo '### Penyebab gagal'
+            echo '```'
+            grep -E '^e: ' build.log | sed "s|file://$GITHUB_WORKSPACE/||" | head -20 || true
+            sed -n '/What went wrong/,/\* Try/p' build.log | head -30
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Ukuran APK
         run: ls -lh app/build/outputs/apk/*/*.apk | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

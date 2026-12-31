@@ -64,6 +64,11 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
     DisposableEffect(file) { onDispose { File(context.cacheDir, "view/${file.name}").delete() } }
     var slow by remember(file) { mutableStateOf(false) }
     LaunchedEffect(file) { kotlinx.coroutines.delay(2500); slow = true }
+    LaunchedEffect(problem) {
+        if (problem is SecurityException && opened == null) {
+            opened = withContext(Dispatchers.IO) { runCatching { plainCopy(context, file) }.getOrNull() }
+        }
+    }
     val shown by produceState<Pair<Bitmap, Int>?>(null, file, index, version, before, opened) {
         value = withContext(Dispatchers.IO) { runCatching {
                 val source = if (before) original(context, file) else opened ?: file
@@ -286,7 +291,7 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                     Image(it.first.asImageBitmap(), file.name, Modifier.fillMaxSize().graphicsLayer(scaleX = zoom, scaleY = zoom, translationX = pan.x, translationY = pan.y), colorFilter = if (night) ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
                         -1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f))) else null)
                 }
-                    ?: if (!before && (locked || problem != null || slow)) {
+                    ?: if (!before && locked) {
                     var password by remember { mutableStateOf("") }
                     var note by remember { mutableStateOf("") }
                     val wrong = tr("Sandi salah", "Wrong password")
@@ -319,7 +324,11 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                     }, enabled = password.isNotEmpty() && !busy) { Text(tr("Buka sandi", "Unlock")) }
                         }
                     )
-                } else Text(tr("Memuat...", "Loading..."))
+                    Unit
+                } else Text(
+                    if (problem == null) tr("Memuat...", "Loading...")
+                    else tr("Gagal membuka: ", "Could not open: ") + problem?.javaClass?.simpleName
+                )
             }
             val count = shown?.second ?: 0
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -382,7 +391,7 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                 Tool(if (night) tr("Mode terang", "Light") else tr("Mode malam", "Night"), true, R.drawable.ic_water) { night = !night }
             )
             val temporary = opened
-            if (temporary != null) Text(tr("Dibuka sementara. File tetap terkunci.", "Opened temporarily. The file stays locked."), style = MaterialTheme.typography.labelSmall)
+            if (temporary != null) Text(tr("Dibuka sementara. File asli tidak diubah.", "Opened temporarily. The original is unchanged."), style = MaterialTheme.typography.labelSmall)
             val share = tools.first { it.icon == R.drawable.ic_send }
             ToolGrid(
                 if (temporary == null) listOf(tools[1], tools[0], share, Tool(tr("Lainnya", "More"), true, R.drawable.ic_tools) { more = true })
@@ -401,6 +410,7 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                         temporary.copyTo(copy, overwrite = true)
                         commit(context, file, copy)
                         opened = null
+                        Unit
                     }
                 }) { Text("OK") } },
                 dismissButton = { TextButton({ removing = false }) { Text(tr("Batal", "Cancel")) } }
