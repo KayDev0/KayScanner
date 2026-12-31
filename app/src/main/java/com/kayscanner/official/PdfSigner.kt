@@ -368,11 +368,11 @@ fun isLocked(source: File): Boolean = try {
 
 // Membuka salinan sementara untuk dilihat. File asli tidak diubah dan tetap terkunci.
 fun unlock(context: Context, source: File, password: String): File {
-    // PdfBox mengabaikan sandi pada file tanpa sandi, jadi periksa dulu bahwa file memang terkunci
-    require(password.isNotEmpty() && isLocked(source)) { "File ini tidak memakai sandi" }
     val temp = File(context.cacheDir, "view/${source.name}")
     temp.parentFile?.mkdirs()
     PDDocument.load(source, password).use {
+        // Sandi diabaikan pada file tanpa enkripsi, jadi tolak file seperti itu
+        require(password.isNotEmpty() && it.isEncrypted) { "File ini tidak memakai sandi" }
         it.isAllSecurityToBeRemoved = true
         it.save(temp)
     }

@@ -1,0 +1,8 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="scan" android:icon="@drawable/ic_scan" android:shortcutShortLabel="@string/shortcut_scan">
+        <intent android:action="com.kayscanner.official.SCAN" android:targetPackage="com.kayscanner.official" android:targetClass="com.kayscanner.official.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="qr" android:icon="@drawable/ic_qr" android:shortcutShortLabel="@string/shortcut_qr">
+        <intent android:action="com.kayscanner.official.QR" android:targetPackage="com.kayscanner.official" android:targetClass="com.kayscanner.official.MainActivity" />
+    </shortcut>
+</shortcuts>

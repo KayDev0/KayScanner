@@ -21,4 +21,6 @@
     <string name="about">About</string>
     <string name="developer">Developer</string>
     <string name="no_app">No app can open this</string>
+    <string name="shortcut_scan">Scan</string>
+    <string name="shortcut_qr">Scan QR</string>
 </resources>

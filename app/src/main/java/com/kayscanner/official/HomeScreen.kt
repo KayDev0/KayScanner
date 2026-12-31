@@ -166,6 +166,7 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
             }
         )
     }
+    val needBoth = tr("Foto depan dan belakang (2 halaman)", "Capture front and back (2 pages)")
     val ready = online && !busy
     var invoicing by remember { mutableStateOf(false) }
     if (invoicing) InvoiceDialog({ invoicing = false }) { invoicing = false; docs = documents(context); onOpen(it) }
@@ -251,6 +252,29 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
                 }
             }
         )
+    }
+    LaunchedEffect(Prefs.pending, online) {
+        val wanted = Prefs.pending
+        if (wanted != null && online) {
+            Prefs.pending = null
+            if (wanted == "scan") scan()
+            else GmsBarcodeScanning.getClient(context).startScan().addOnSuccessListener { scanned = it.rawValue }
+        }
+    }
+    val cardScanner = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        val photos = GmsDocumentScanningResult.fromActivityResultIntent(it.data)?.pages?.map { page -> page.imageUri }.orEmpty()
+        if (photos.size == 2) work { idCard(context, photos) }
+        else if (it.resultCode == Activity.RESULT_OK) toast(needBoth)
+    }
+    fun scanCard() {
+        val options = GmsDocumentScannerOptions.Builder()
+            .setPageLimit(2)
+            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .build()
+        GmsDocumentScanning.getClient(options).getStartScanIntent(context as Activity)
+            .addOnSuccessListener { cardScanner.launch(IntentSenderRequest.Builder(it).build()) }
+            .addOnFailureListener { toast(failed) }
     }
     androidx.activity.compose.BackHandler(selected.isNotEmpty()) { selected = emptySet() }
     if (deleting) AlertDialog(
@@ -379,6 +403,7 @@ fun HomeScreen(online: Boolean, onOpen: (File) -> Unit, onAbout: () -> Unit, onS
             if (tab == 2) ToolGrid(listOf(
                 importPdfTool, imageTool, signTool, newTool,
                 Tool(tr("Invoice / Kuitansi", "Invoice"), ready, R.drawable.ic_file) { invoicing = true },
+                Tool(tr("Foto KTP", "ID card camera"), ready, R.drawable.ic_card) { scanCard() },
                 Tool(tr("Pindai QR", "Scan QR"), ready, R.drawable.ic_qr) {
                     GmsBarcodeScanning.getClient(context).startScan()
                         .addOnSuccessListener { scanned = it.rawValue }

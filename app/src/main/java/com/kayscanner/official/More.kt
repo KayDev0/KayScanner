@@ -16,6 +16,7 @@ class ReminderWorker(context: Context, params: WorkerParameters) : Worker(contex
         val c = applicationContext
         val now = System.currentTimeMillis()
         val day = 86_400_000L
+        autoBackup(c)
         val expiring = trashDir(c).listFiles()?.count { now - it.lastModified() > 27 * day } ?: 0
         if (expiring > 0) notifyDone(c, say(c, "$expiring file di Sampah segera dihapus", "$expiring files in Trash expire soon"))
         else if (documents(c).isNotEmpty() && now - meta(c).getLong("backup", 0) > 7 * day)

@@ -21,4 +21,6 @@
     <string name="about">Tentang</string>
     <string name="developer">Pengembang</string>
     <string name="no_app">Tidak ada aplikasi untuk membukanya</string>
+    <string name="shortcut_scan">Pindai</string>
+    <string name="shortcut_qr">Pindai QR</string>
 </resources>

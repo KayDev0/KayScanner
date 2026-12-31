@@ -171,6 +171,15 @@ fun SettingsPanel(onAbout: () -> Unit) {
     val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) report(runCatching { restore(context, context.contentResolver.openInputStream(uri)!!) }.isSuccess)
     }
+    val folderSet = tr("Folder cadangan otomatis disimpan", "Automatic backup folder saved")
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            context.contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            meta(context).edit().putString("backupDir", uri.toString()).apply()
+            Toast.makeText(context, folderSet, Toast.LENGTH_SHORT).show()
+        }
+    }
     fun toggleLock() = authenticate(context) { Prefs.set(context, lock = !Prefs.lock) }
     Hero()
     Section(tr("Tampilan", "Appearance")) {
@@ -189,6 +198,7 @@ fun SettingsPanel(onAbout: () -> Unit) {
     }
     Section(tr("Data", "Data")) {
         Item(R.drawable.ic_up, tr("Cadangkan", "Back up"), tr("Simpan dokumen ke ZIP", "Save documents to ZIP")) { save.launch("KayScanner-cadangan.zip") }
+        Item(R.drawable.ic_up, tr("Cadangan otomatis", "Automatic backup"), tr("Pilih folder, sekitar tiap 3 hari", "Pick a folder, about every 3 days")) { pickFolder.launch(null) }
         Item(R.drawable.ic_imp, tr("Pulihkan", "Restore"), tr("Ambil dari file ZIP", "Load from a ZIP")) { load.launch(arrayOf("application/zip")) }
         Item(R.drawable.ic_trash, tr("Sampah", "Trash"), tr("Disimpan 30 hari", "Kept for 30 days")) {
             binned = trashDir(context).listFiles()?.toList().orEmpty(); showTrash = true

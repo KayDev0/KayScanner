@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -96,7 +97,8 @@ fun invoicePdf(context: Context, title: String, shop: String, customer: String, 
 fun InvoiceDialog(onClose: () -> Unit, onMade: (File) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var receipt by remember { mutableStateOf(false) }
-    var shop by remember { mutableStateOf("") }
+    var shop by remember { mutableStateOf(meta(context).getString("shop", "").orEmpty()) }
+    val customers = remember { meta(context).getStringSet("customers", emptySet()).orEmpty().sorted() }
     var customer by remember { mutableStateOf("") }
     val lines = remember { mutableStateListOf(Triple("", "1", "")) }
     val valid = lines.mapNotNull { (n, q, p) ->
@@ -115,6 +117,9 @@ fun InvoiceDialog(onClose: () -> Unit, onMade: (File) -> Unit) {
                 FilterChip(receipt, { receipt = !receipt }, { Text(tr("Jadikan kuitansi", "Make a receipt")) })
                 OutlinedTextField(shop, { shop = it }, label = { Text(tr("Nama toko / pengirim", "Shop / sender")) })
                 OutlinedTextField(customer, { customer = it }, label = { Text(toLabel) })
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    customers.forEach { known -> TextButton({ customer = known }) { Text(known) } }
+                }
                 lines.forEachIndexed { i, (name, qty, price) ->
                     OutlinedTextField(name, { lines[i] = Triple(it, qty, price) }, label = { Text(tr("Barang ", "Item ") + (i + 1)) })
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -130,6 +135,8 @@ fun InvoiceDialog(onClose: () -> Unit, onMade: (File) -> Unit) {
         },
         confirmButton = {
             TextButton(enabled = valid.size == lines.size && shop.isNotBlank(), onClick = {
+                meta(context).edit().putString("shop", shop)
+                    .putStringSet("customers", if (customer.isBlank()) customers.toSet() else customers.toSet() + customer).apply()
                 onMade(invoicePdf(context, title, shop, "$toLabel: $customer", valid))
             }) { Text(tr("Buat PDF", "Create PDF")) }
         },

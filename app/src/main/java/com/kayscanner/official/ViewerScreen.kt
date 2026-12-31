@@ -291,44 +291,7 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                     Image(it.first.asImageBitmap(), file.name, Modifier.fillMaxSize().graphicsLayer(scaleX = zoom, scaleY = zoom, translationX = pan.x, translationY = pan.y), colorFilter = if (night) ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
                         -1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f))) else null)
                 }
-                    ?: if (!before && locked) {
-                    var password by remember { mutableStateOf("") }
-                    var note by remember { mutableStateOf("") }
-                    val wrong = tr("Sandi salah", "Wrong password")
-                    var popup by remember { mutableStateOf(true) }
-                    Button({ popup = true }, Modifier.align(Alignment.Center)) { Text(tr("Masukkan sandi", "Enter password")) }
-                    if (popup) AlertDialog(
-                        onDismissRequest = { popup = false },
-                        title = { Text(tr("PDF terkunci", "Locked PDF")) },
-                        dismissButton = { TextButton({ popup = false }) { Text(tr("Tutup", "Close")) } },
-                        text = {
-                    Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-                    Text(tr("Masukkan sandi untuk membuka file ini.", "Enter the password to open this file."))
-                    OutlinedTextField(password, { password = it; note = "" }, singleLine = true, label = { Text(tr("Sandi", "Password")) },
-                        visualTransformation = PasswordVisualTransformation())
-                    if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.error)
-                    problem?.let { Text("${it.javaClass.simpleName}: ${it.message}", style = MaterialTheme.typography.labelSmall) }
-                    }
-                        },
-                        confirmButton = {
-                    Button(onClick = {
-                        busy = true
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) { runCatching { unlock(context, file, password) } }
-                            busy = false
-                            result.onSuccess { opened = it }.onFailure {
-                                note = if (it is com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) wrong
-                                    else "${it.javaClass.simpleName}: ${it.message}"
-                            }
-                        }
-                    }, enabled = password.isNotEmpty() && !busy) { Text(tr("Buka sandi", "Unlock")) }
-                        }
-                    )
-                    Unit
-                } else Text(
-                    if (problem == null) tr("Memuat...", "Loading...")
-                    else tr("Gagal membuka: ", "Could not open: ") + problem?.javaClass?.simpleName
-                )
+                    ?: LockedOrError(file, problem) { opened = it }
             }
             val count = shown?.second ?: 0
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -354,6 +317,8 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
             val any = online && !busy && !before
             val page = any && count > 0
             fun open(kind: String) { input = ""; ask = kind }
+            var sharing by remember { mutableStateOf(false) }
+            var reading by remember { mutableStateOf(false) }
             val tools = listOf(
                 Tool(tr("Baca teks", "Read text"), page, R.drawable.ic_ocr) { shown?.let { read(it.first) } },
                 Tool(tr("Tanda tangani", "Sign"), page, R.drawable.ic_sign) {
@@ -375,11 +340,13 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                 Tool(tr("Pisah semua", "Split all"), page && count > 1, R.drawable.ic_file) { work(savedFile) { splitAll(context, file) } },
                 Tool(tr("Jadi JPG", "To JPG"), page, R.drawable.ic_image) { images.launch(null) },
                 Tool(tr("Kunci sandi", "Lock"), page, R.drawable.ic_lock) { open("lock") },
-                Tool(tr("Bagikan", "Share"), any, R.drawable.ic_send) { share() },
+                Tool(tr("Bagikan", "Share"), any, R.drawable.ic_send) { sharing = true },
                 Tool(tr("Simpan ke HP", "Save to phone"), any, R.drawable.ic_imp) { export.launch(file.name) },
                 Tool(tr("Ubah nama", "Rename"), any, R.drawable.ic_pen) { open("name") },
                 Tool(tr("Hapus file", "Delete file"), any, R.drawable.ic_trash) { open("delete") }
             )
+            if (sharing) ShareDialog(file) { sharing = false }
+            if (reading) ContinuousReader(file, count) { reading = false }
             var more by remember { mutableStateOf(false) }
             val marked = "$index" in marks
             val extra = tools.filterIndexed { i, t -> i > 1 && t.icon != R.drawable.ic_send } + listOf(
@@ -388,6 +355,7 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                     meta(context).edit().putStringSet("bm:${file.name}", marks).apply()
                 },
                 Tool("Bookmark (${marks.size})", true, R.drawable.ic_file) { showMarks = true },
+                Tool(tr("Gulir halaman", "Scroll pages"), count > 0, R.drawable.ic_file) { reading = true },
                 Tool(if (night) tr("Mode terang", "Light") else tr("Mode malam", "Night"), true, R.drawable.ic_water) { night = !night }
             )
             val temporary = opened
