@@ -3,6 +3,8 @@ on: [push, workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.KEYSTORE_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -12,15 +14,24 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      - name: Build rilis (kunci tetap)
+      - name: Ingatkan bila file kunci masih ada
         if: hashFiles('kayscanner.p12') != ''
+        run: echo "::warning::Hapus kayscanner.p12 dari repository. Kunci sekarang dibaca dari Secrets."
+      - name: Build rilis (kunci dari Secrets)
+        if: env.HAS_KEY == 'true'
         env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
           set -o pipefail
-          KEYSTORE_FILE="$GITHUB_WORKSPACE/kayscanner.p12" gradle :app:assembleRelease 2>&1 | tee build.log
+          key="$RUNNER_TEMP/key.p12"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$key" \
+            || { echo "e: KEYSTORE_BASE64 rusak atau terpotong" | tee build.log; exit 1; }
+          keytool -list -keystore "$key" -storepass:env KEYSTORE_PASSWORD > /dev/null 2>&1 \
+            || { echo "e: Kunci tidak terbaca. KEYSTORE_BASE64 terpotong atau KEYSTORE_PASSWORD salah" | tee build.log; exit 1; }
+          KEYSTORE_FILE="$key" gradle :app:assembleRelease 2>&1 | tee build.log
       - name: Build debug (belum ada kunci)
-        if: hashFiles('kayscanner.p12') == ''
+        if: env.HAS_KEY != 'true'
         run: |
           set -o pipefail
           gradle :app:assembleDebug 2>&1 | tee build.log
@@ -38,5 +49,5 @@ jobs:
         run: ls -lh app/build/outputs/apk/*/*.apk | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: KayScanner-${{ hashFiles('kayscanner.p12') != '' && 'release' || 'debug' }}
+          name: KayScanner-${{ env.HAS_KEY == 'true' && 'release' || 'debug' }}
           path: app/build/outputs/apk/*/*.apk
