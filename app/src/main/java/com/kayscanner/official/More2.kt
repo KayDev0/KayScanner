@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
 
 // Ditampilkan saat halaman belum bisa digambar.
 @Composable
-fun LockedOrError(file: File, problem: Throwable?, onOpened: (File) -> Unit) {
+fun LockedOrError(file: File, problem: Throwable?, onPassword: (String) -> Unit, onOpened: (File) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val encrypted by produceState(false, file) {
@@ -56,7 +56,7 @@ fun LockedOrError(file: File, problem: Throwable?, onOpened: (File) -> Unit) {
         }
         Text(
             "v" + version + " | " + (file.length() / 1024) + " KB | " + (if (encrypted) "terenkripsi" else "tanpa enkripsi") +
-                " | " + (problem?.javaClass?.simpleName ?: "-"),
+                " | " + (problem?.javaClass?.simpleName ?: "-") + " | API " + android.os.Build.VERSION.SDK_INT,
             style = MaterialTheme.typography.labelSmall
         )
     }
@@ -75,14 +75,27 @@ fun LockedOrError(file: File, problem: Throwable?, onOpened: (File) -> Unit) {
                 TextButton(enabled = password.isNotEmpty() && !busy, onClick = {
                     busy = true
                     scope.launch {
-                        val result = withContext(Dispatchers.IO) { runCatching { unlock(context, file, password) } }
+                        // Android 15 ke atas: sandi diperiksa oleh pembaca PDF bawaan, tanpa membuat salinan
+                        val native = android.os.Build.VERSION.SDK_INT >= 35
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                if (native) {
+                                    render(file, 0, 100, password)
+                                    null
+                                } else {
+                                    unlock(context, file, password)
+                                }
+                            }
+                        }
                         busy = false
-                        val opened = result.getOrNull()
-                        if (opened != null) {
-                            onOpened(opened)
-                        } else {
-                            val error = result.exceptionOrNull()
-                            note = if (error is InvalidPasswordException) wrong else error.toString()
+                        val error = result.exceptionOrNull()
+                        val copy = result.getOrNull()
+                        if (error != null) {
+                            note = if (error is InvalidPasswordException || error is SecurityException) wrong else error.toString()
+                        } else if (native) {
+                            onPassword(password)
+                        } else if (copy != null) {
+                            onOpened(copy)
                         }
                     }
                 }) { Text(tr("Buka", "Open")) }

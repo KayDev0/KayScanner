@@ -64,16 +64,13 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
     DisposableEffect(file) { onDispose { File(context.cacheDir, "view/${file.name}").delete() } }
     var slow by remember(file) { mutableStateOf(false) }
     LaunchedEffect(file) { kotlinx.coroutines.delay(2500); slow = true }
-    LaunchedEffect(problem) {
-        if (problem is SecurityException && opened == null) {
-            opened = withContext(Dispatchers.IO) { runCatching { plainCopy(context, file) }.getOrNull() }
-        }
-    }
-    val shown by produceState<Pair<Bitmap, Int>?>(null, file, index, version, before, opened) {
+    var secret by remember(file) { mutableStateOf<String?>(null) }
+    val shown by produceState<Pair<Bitmap, Int>?>(null, file, index, version, before, opened, secret) {
         value = withContext(Dispatchers.IO) { runCatching {
                 val source = if (before) original(context, file) else opened ?: file
-                render(source, index.coerceAtMost(render(source, 0, 100).second - 1), 1800)
-            }.getOrNull() }
+                val key = if (source == file) secret else null
+                render(source, index.coerceAtMost(render(source, 0, 100, key).second - 1), 1800, key)
+            }.onSuccess { problem = null }.onFailure { problem = it }.getOrNull() }
     }
     fun toast(id: Int) = Toast.makeText(context, id, Toast.LENGTH_SHORT).show()
     var ask by remember { mutableStateOf<String?>(null) }
@@ -291,7 +288,7 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                     Image(it.first.asImageBitmap(), file.name, Modifier.fillMaxSize().graphicsLayer(scaleX = zoom, scaleY = zoom, translationX = pan.x, translationY = pan.y), colorFilter = if (night) ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
                         -1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f))) else null)
                 }
-                    ?: LockedOrError(file, problem) { opened = it }
+                    ?: LockedOrError(file, problem, { secret = it }) { opened = it }
             }
             val count = shown?.second ?: 0
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -359,12 +356,12 @@ fun ViewerScreen(file: File, online: Boolean, onOpen: (File) -> Unit, onBack: ()
                 Tool(if (night) tr("Mode terang", "Light") else tr("Mode malam", "Night"), true, R.drawable.ic_water) { night = !night }
             )
             val temporary = opened
-            if (temporary != null) Text(tr("Dibuka sementara. File asli tidak diubah.", "Opened temporarily. The original is unchanged."), style = MaterialTheme.typography.labelSmall)
+            if (temporary != null || secret != null) Text(tr("Dibuka sementara. File asli tidak diubah.", "Opened temporarily. The original is unchanged."), style = MaterialTheme.typography.labelSmall)
             val share = tools.first { it.icon == R.drawable.ic_send }
             ToolGrid(
-                if (temporary == null) listOf(tools[1], tools[0], share, Tool(tr("Lainnya", "More"), true, R.drawable.ic_tools) { more = true })
-                else listOf(tools[0], share,
-                    Tool(tr("Hapus sandi", "Remove password"), online && !busy, R.drawable.ic_lock) { removing = true },
+                if (temporary == null && secret == null) listOf(tools[1], tools[0], share, Tool(tr("Lainnya", "More"), true, R.drawable.ic_tools) { more = true })
+                else listOfNotNull(tools[0], share,
+                    temporary?.let { Tool(tr("Hapus sandi", "Remove password"), online && !busy, R.drawable.ic_lock) { removing = true } },
                     Tool(if (night) tr("Mode terang", "Light") else tr("Mode malam", "Night"), true, R.drawable.ic_water) { night = !night }),
                 Modifier.height(80.dp), 4)
             if (removing && temporary != null) AlertDialog(

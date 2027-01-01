@@ -102,9 +102,12 @@ fun imagesToPdf(context: Context, uris: List<Uri>) {
     } finally { pdf.close() }
 }
 
-fun render(file: File, index: Int, width: Int = 1200): Pair<Bitmap, Int> =
+fun render(file: File, index: Int, width: Int = 1200, password: String? = null): Pair<Bitmap, Int> =
     ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-        PdfRenderer(descriptor).use { renderer ->
+        val opened = if (password != null && android.os.Build.VERSION.SDK_INT >= 35)
+            PdfRenderer(descriptor, android.graphics.pdf.LoadParams.Builder().setPassword(password).build())
+        else PdfRenderer(descriptor)
+        opened.use { renderer ->
             val count = renderer.pageCount
             renderer.openPage(index).use { page ->
                 val bitmap = Bitmap.createBitmap(width, width * page.height / page.width, Bitmap.Config.ARGB_8888)
